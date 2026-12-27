@@ -1,0 +1,3 @@
+config/* -text
+third_party/LODESTAR/* -text
+results/*.png binary

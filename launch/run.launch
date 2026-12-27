@@ -1,0 +1,27 @@
+<launch>
+  <arg name="config_file" default="subt_longcorridor"/>
+  <arg name="rviz" default="false"/>
+  <arg name="mode" default="lodestar"/>
+  <arg name="active" default="2"/>
+  <arg name="fixed" default="2"/>
+  <arg name="cdn_thres" default="1.5"/>
+  <arg name="contrib_thres" default="0.8191"/>
+  <arg name="metric" default="position"/>
+  <arg name="normalize_rotation" default="false"/>
+  <arg name="log_file_name" default=""/>
+  <arg name="effective" default="$(arg rviz)"/>
+  <rosparam command="load" file="$(find lodestar)/config/$(arg config_file).yaml"/>
+  <group ns="lodestar">
+    <param name="mode" type="str" value="$(arg mode)"/>
+    <param name="active" type="int" value="$(arg active)"/>
+    <param name="fixed" type="int" value="$(arg fixed)"/>
+    <param name="log_name" type="str" value="$(arg log_file_name)"/>
+    <param name="localizability/cdn_thres" type="double" value="$(arg cdn_thres)"/>
+    <param name="localizability/contrib_thres" type="double" value="$(arg contrib_thres)"/>
+    <param name="localizability/metric" type="str" value="$(arg metric)"/>
+    <param name="localizability/normalize_rotation" type="bool" value="$(arg normalize_rotation)"/>
+    <param name="publish/effective" type="bool" value="$(arg effective)"/>
+  </group>
+  <node pkg="lodestar" type="lodestar_node" name="lodestar_node" output="screen" required="true"/>
+  <node if="$(arg rviz)" pkg="rviz" type="rviz" name="rviz" args="-d $(find lodestar)/config/rviz.rviz"/>
+</launch>

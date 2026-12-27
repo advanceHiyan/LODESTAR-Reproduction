@@ -1,0 +1,37 @@
+lodestar:
+    basic:
+        map_frame: "map"                 # publish frame, e.g., previous LO/LIO methods used "camera_init", which is super inconvenient.
+        lid_topic:  "/os1_cloud_node1/points"
+        imu_topic:  "/imu/imu"
+        extrinsic_cali: false            # true: use extrinsic calibration, false: use default value
+
+    mapping:
+        map_box_length: 1000.0
+        lidar_range: 150.0               # LiDAR max range
+
+    preprocess:
+        imu_init_num: 10                 # the number of IMU data used for initialization
+        voxel_resol: 0.3                 # voxel size unit: m
+        point_filter_num: 2              # downsampling points, default values: 3 or 2 for LiVOX, 4 for Ouster and Velodyne
+        lidar_type: 2                    # 1 for Velodyne, 2 for ouster, 3 for HESAI, 4 for Livox
+        scan_line: 16                    # number of channels, for Livox: 4 for mid360/70, 6 for avia
+        scan_rate: 10                    # only need for velodyne, unit: Hz,
+        timestamp_unit: 3                # unit of time/t field in the PointCloud2 rostopic: 0-second, 1-milisecond, 2-microsecond, 3-nanosecond.
+        blind_dist: 0.9                  # data within this range will be ignored, unit: m
+
+    lio:
+        max_iteration: 3                 # max iter of IEKF
+        acc_cov: 0.1
+        gyr_cov: 0.1
+        b_acc_cov: 0.0001
+        b_gyr_cov: 0.0001
+        laser_point_cov: 0.001
+        extrinsic_T: [ -0.05, 0.0, 0.055 ]
+        extrinsic_R: [1, 0, 0,
+                  0, 1, 0,
+                  0, 0, 1]
+
+    publish:
+        ikd_visualize_en: false          # true: publish the IKD visualization
+        scan_publish_en:  true           # false: close all the point cloud output
+        dense_publish_en: true          # false: low down the points number in a global-frame point clouds scan.
