@@ -1,16 +1,19 @@
 # LODESTAR 论文复现 · 基于 FAST-LIO2
 
-Unofficial research implementation of LODESTAR for LiDAR–inertial odometry. Full-sequence benchmark accuracy remains unverified.
+Unofficial research implementation of LODESTAR for LiDAR–inertial odometry. The reconstructed full filter diverged on the Hawkins Long Corridor sequence. The published accuracy has not been reproduced.
 
 基于[论文](https://doi.org/10.1109/LRA.2025.3634906)附带的 FAST-LIO2 代码、作者提供的传感器配置和论文式 (1)–(16) 独立实现。提供 ROS1 在线节点、Windows / Linux 离线回放、合成运动生成器和六种运行模式。仓库不含论文全文、原始数据集及其他对照项目。
 
-**已验证的范围**包含 42 维窗口滤波、数据剪枝与补点、Windows 和 ROS Noetic 构建、HILTI Basement 4 的约 2.6 秒真实片段、带真值的 10 秒合成测试。完整公开序列的精度尚未确认。合成测试中完整模式比本实现的单帧模式位置 RMSE 高，详见[验证记录](docs/validation.md)。
+**长廊实测结论**[Hawkins Long Corridor 全序列实验](docs/hawkins.md)覆盖 2,777 帧点云、55,957 条 IMU。按 EVO 刚体对齐后的三维位置 RMSE 计算，本项目的单帧模式为 3.640 m，默认 LODESTAR 复现版发散至 2,244.882 m。等待 IMU 静稳再启动后，两者分别为 2.758 m 和 42.223 m。**本实现尚未复现论文报告的精度。**
 
+已验证 42 维窗口滤波、数据剪枝与补点、Windows 和 ROS Noetic 构建、HILTI Basement 4 的约 2.6 秒片段和带真值的 10 秒合成测试。长廊实验使用 Windows 离线程序，恢复包的处理方式与对照限制见下文。
+
+- [长廊数据恢复及实验报告](docs/hawkins.md) · [十组指标 CSV](results/hawkins_metrics.csv) · [轨迹与误差图](results/hawkins_comparison.png)
 - [论文、补充代码、公式与实现选择](docs/reproduction.md)
 - [实测结果、真值覆盖和限制](docs/validation.md)
 - [六种模式的合成测试指标](results/motion_metrics.csv) · [真实 Livox 轨迹](results/hilti_b4_head.tum) · [逐帧诊断](results/hilti_b4_head.csv)
 
-![10 秒合成运动测试中的条件数、固定帧补点和定位误差](results/motion.png)
+![Hawkins 长廊实测，左侧从首帧启动，右侧等待 IMU 静稳](results/hawkins_comparison.png)
 
 ## 获取源码
 
@@ -46,7 +49,9 @@ python -B scripts/replay.py 'D:\datasets\Long_Corridor.bag' --config subt_longco
 python -B scripts/replay.py 'D:\datasets\Long_Corridor.bag' --config subt_longcorridor --exe bin/windows-x64/lodestar_replay.exe --mode baseline --out runs/corridor_single
 ```
 
-`replay.py` 按记录顺序流式读取 ROS1 bag v2，无需系统安装 ROS。支持未压缩与 bz2，lz4 压缩要求环境中已有 `lz4.frame` 或 `roslz4`。`--config` 也可直接指定其他 YAML 文件。`--partial` 只用于明确截断的测试片段。`--limit N` 在读取到下一个扫描时结束，若 IMU 尚未覆盖第 N 帧尾，最后一帧会显示为 pending。脚本默认拒绝覆盖已有结果，`--force` 可显式覆盖。输入文件必须从含话题定义的开头开始。
+`replay.py` 按记录顺序流式读取 ROS1 bag v2 或含单个 bag 的 ZIP，无需系统安装 ROS。支持未压缩与 bz2，lz4 压缩要求环境中已有 `lz4.frame` 或 `roslz4`。若 VLP-16 原始包的雷达话题为 `/velodyne_packets`，添加 `--vlp16-packets` 解码单回波数据。已有 `/velodyne_points` 时用默认点云入口。特定的长廊精简包需要先按[数据恢复说明](docs/hawkins.md)处理。
+
+`--config` 也可直接指定其他 YAML 文件。`--partial` 只用于明确截断的未归档 bag 片段。`--limit N` 在读取到下一个扫描时结束，若 IMU 尚未覆盖第 N 帧尾，最后一帧会显示为 pending。脚本默认拒绝覆盖已有结果，`--force` 可显式覆盖。输入文件必须从含话题定义的开头开始。
 
 ## ROS1 编译与运行
 

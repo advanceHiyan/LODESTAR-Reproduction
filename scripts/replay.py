@@ -2,11 +2,13 @@
 """Stream ROS1 bag v2 chunks into the common C++ engine without installing ROS."""
 import argparse
 import bz2
+from collections import deque
 import io
 from pathlib import Path
 import struct
 import subprocess
 import sys
+import zipfile
 
 import yaml
 
@@ -75,26 +77,102 @@ def unpack(header, payload):
     return io.BytesIO(payload)
 
 
-def messages(path, topics, partial):
+def stream_messages(f, topics, partial=False):
     connections = {}
-    with open(path, "rb") as f:
-        if f.readline(32) != b"#ROSBAG V2.0\n":
-            raise ValueError("requires ROS1 bag v2")
-        for h, data in records(f, partial):
-            if h[b"op"] != b"\x05":
-                continue
-            for rec, raw in records(unpack(h, data)):
-                op = rec[b"op"]
-                if op == b"\x07":
-                    topic = rec[b"topic"].decode().lstrip("/")
-                    if topic in topics:
-                        tag, expected = topics[topic]
-                        actual = fields(raw)[b"type"].decode()
-                        if actual != expected:
-                            raise ValueError("%s carries %s, expected %s" % (topic, actual, expected))
-                        connections[rec[b"conn"]] = tag
-                elif op == b"\x02" and rec[b"conn"] in connections:
-                    yield connections[rec[b"conn"]], raw
+    if f.readline(32) != b"#ROSBAG V2.0\n":
+        raise ValueError("requires ROS1 bag v2")
+    for h, data in records(f, partial):
+        if h[b"op"] != b"\x05":
+            continue
+        for rec, raw in records(unpack(h, data)):
+            op = rec[b"op"]
+            if op == b"\x07":
+                topic = rec[b"topic"].decode().lstrip("/")
+                if topic in topics:
+                    tag, expected = topics[topic]
+                    actual = fields(raw)[b"type"].decode()
+                    if actual != expected:
+                        raise ValueError("%s carries %s, expected %s" % (topic, actual, expected))
+                    connections[rec[b"conn"]] = tag
+            elif op == b"\x02" and rec[b"conn"] in connections:
+                yield connections[rec[b"conn"]], raw
+
+
+def messages(path, topics, partial=False):
+    if Path(path).suffix.lower() == ".zip":
+        if partial:
+            raise ValueError("--partial is only available for unarchived bag fragments")
+        with zipfile.ZipFile(path) as archive:
+            bags = [i for i in archive.infolist() if i.filename.lower().endswith(".bag")]
+            if len(bags) != 1:
+                raise ValueError("Expected exactly one .bag in the ZIP")
+            with archive.open(bags[0]) as f:
+                yield from stream_messages(f, topics)
+    else:
+        with open(path, "rb") as f:
+            yield from stream_messages(f, topics, partial)
+
+
+def inputs(c, vlp16_packets=None):
+    prep = c["preprocess"]
+    sensor = "livox_ros_driver/CustomMsg" if prep["lidar_type"] == 4 else "sensor_msgs/PointCloud2"
+    topic = c["basic"]["lid_topic"]
+    convert = None
+    if vlp16_packets is not None:
+        if prep["lidar_type"] != 1 or prep["scan_line"] != 16:
+            raise ValueError("--vlp16-packets requires a Velodyne 16-channel configuration")
+        from vlp16 import cloud
+        topic, sensor, convert = vlp16_packets, "velodyne_msgs/VelodyneScan", cloud
+        prep["timestamp_unit"] = 3  # cloud() supplies uint32 relative nanoseconds
+    topics = {c["basic"]["imu_topic"].lstrip("/"): (1, "sensor_msgs/Imu"),
+              topic.lstrip("/"): (2, sensor)}
+    return topics, convert
+
+
+def wait_still(source):
+    """Optional experiment: delay initialization until a quiet IMU window.
+
+    This check uses SI units, the sensor clock and no trajectory references.
+    It cannot distinguish stationary from constant-velocity straight motion.
+    """
+    import numpy as np
+    window = deque()
+    start = None
+    ready_time = None
+    for tag, raw in source:
+        sec, ns, name_len = struct.unpack_from("<III", raw, 4)
+        t = sec * 10**9 + ns
+        if start is None:
+            start = t
+        if ready_time is not None:
+            if tag == 1 or t >= ready_time:
+                yield tag, raw
+            continue
+        if tag != 1:
+            continue
+        gyro = struct.unpack_from("<3d", raw, 16 + name_len + 104)
+        acc = struct.unpack_from("<3d", raw, 16 + name_len + 200)
+        if window and not 0 < t - window[-1][0] <= 20_000_000:
+            window.clear()
+        if not np.linalg.norm(gyro) <= .05 or not np.all(np.isfinite(acc)):
+            window.clear()
+            continue
+        window.append((t, acc, raw))
+        while len(window) > 1 and t-window[1][0] >= 500_000_000:
+            window.popleft()
+        if t - window[0][0] < 500_000_000:
+            continue
+        a = np.array([sample[1] for sample in window])
+        if abs(np.linalg.norm(a.mean(axis=0)) - 9.81) > .5 or np.linalg.norm(a.std(axis=0)) > .30:
+            continue
+        ready_time = t
+        print(f"Quiet IMU window detected at {t/1e9:.6f} (+{(t-start)/1e9:.3f} s), "
+              f"forwarding {len(window)} IMUs and subsequent scans.", file=sys.stderr)
+        for _, _, imu in window:
+            yield 1, imu
+        window.clear()
+    if ready_time is None:
+        raise ValueError("No quiet 0.5 s IMU window found, cannot initialize with --wait-still")
 
 
 def settings(c, args):
@@ -115,7 +193,7 @@ def settings(c, args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("bag", type=Path)
+    parser.add_argument("bag", type=Path, help="ROS1 .bag or ZIP containing one .bag")
     parser.add_argument("--exe", required=True, type=Path, help="lodestar_replay executable")
     parser.add_argument("--config", default="subt_longcorridor", help="config stem or YAML path")
     parser.add_argument("--out", type=Path, required=True, help="prefix for .tum and .csv")
@@ -128,6 +206,10 @@ def main():
     parser.add_argument("--cdn-thres", type=float, default=1.5)
     parser.add_argument("--contrib-thres", type=float, default=.8191)
     parser.add_argument("--partial", action="store_true", help="allow a truncated last bag chunk")
+    parser.add_argument("--vlp16-packets", nargs="?", const="/velodyne_packets", metavar="TOPIC",
+                        help="decode raw single-return VLP-16 scans (default /velodyne_packets)")
+    parser.add_argument("--wait-still", action="store_true",
+                        help="optional diagnostic run using a quiet IMU window (requires SI units)")
     parser.add_argument("--limit", type=int, help="maximum scans, plus enough IMUs to close the last")
     parser.add_argument("--force", action="store_true", help="overwrite existing results")
     args = parser.parse_args()
@@ -135,9 +217,7 @@ def main():
     if config.suffix != ".yaml":
         config = Path(__file__).resolve().parents[1] / "config" / (args.config+".yaml")
     c = yaml.safe_load(config.read_text(encoding="utf-8"))["lodestar"]
-    sensor = "livox_ros_driver/CustomMsg" if c["preprocess"]["lidar_type"] == 4 else "sensor_msgs/PointCloud2"
-    topics = {c["basic"]["imu_topic"].lstrip("/"): (1, "sensor_msgs/Imu"),
-              c["basic"]["lid_topic"].lstrip("/"): (2, sensor)}
+    topics, convert = inputs(c, args.vlp16_packets)
     cfg = settings(c, args)
     if not args.bag.is_file():
         parser.error("missing bag")
@@ -148,11 +228,16 @@ def main():
     with subprocess.Popen([str(args.exe.resolve()), str(args.out)], stdin=subprocess.PIPE) as proc:
         try:
             proc.stdin.write(cfg)
-            for tag, raw in messages(args.bag, topics, args.partial):
+            source = messages(args.bag, topics, args.partial)
+            if args.wait_still:
+                source = wait_still(source)
+            for tag, raw in source:
                 if tag == 2:
                     if args.limit and n >= args.limit:
                         break
                     n += 1
+                    if convert is not None:
+                        raw = convert(raw)
                 proc.stdin.write(struct.pack("<BI", tag, len(raw)))
                 proc.stdin.write(raw)
             proc.stdin.write(b"\x00")
