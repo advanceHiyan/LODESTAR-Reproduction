@@ -76,10 +76,45 @@ void jacobians() {
     }
     check(err<1e-7,"chain Jacobian");
     check(H.middleCols(6,12).isZero(),"non-pose columns");
+    // The prior stores absolute clones. Independent measurement oracle:
+    // perturb the actual pose in (8), without passing through (7) or lift.
+    const Matrix D=detail::linkDifferential(poses);
+    Matrix A=Matrix::Zero(5,42);
+    for (int i=0;i<5;++i) {
+        const Plane& m=ms[i][0];
+        A.block<1,3>(i,offset(i))=m.d.cross(poses[i].R.transpose()*m.normal).transpose();
+        A.block<1,3>(i,offset(i)+3)=m.normal.transpose();
+    }
+    close(H*D,A,1e-11,"Eq.9 and covariance use different error coordinates");
     const auto eq=detail::accumulate(poses,data,selections,.002);
-    close(eq.info,H.transpose()*H/.002,1e-8,"compressed information");
-    close(eq.grad,H.transpose()*z/.002,1e-8,"compressed gradient");
-    std::cout<<"PASS eq.7-9 finite differences max="<<err<<" and accumulated H\n";
+    close(eq.info,A.transpose()*A/.002,1e-8,"compressed information");
+    close(eq.grad,A.transpose()*z/.002,1e-8,"compressed gradient");
+
+    // All five poses have a common translation error. The oldest point
+    // must move by ONE copy, even when four interval errors are present.
+    Vector shared=Vector::Zero(42);
+    for(int i=0;i<5;++i) shared.segment<3>(offset(i)+3)=Vec::UnitZ();
+    check((D*shared).tail(24).norm()<1e-14,"common shift became relative motion");
+    const double nz=ms[4][0].normal.z();
+    check(std::abs((H*shared)[4]-5*nz)<1e-12,"missing mixed-chart counterexample");
+    check(std::abs((H*D*shared)[4]-nz)<1e-12,"common shift counted repeatedly");
+
+    // Dense independent solve in the relative chart, converted to absolute
+    // gain before the Schmidt projection. Include a singular clone prior.
+    const Matrix L=Matrix::Random(42,27)*.05;
+    const Matrix P=L*L.transpose(), C=.002*Matrix::Identity(5,5);
+    const Matrix S=H*(D*P*D.transpose())*H.transpose()+C;
+    Matrix K=S.ldlt().solve(H*D*P).transpose();
+    check(K.topRows(6).rightCols(2).norm()>1e-5,"fixed points lost their effect");
+    K.bottomRows(12).setZero();
+    const Matrix I=Matrix::Identity(42,42), M=I-K*A;
+    Vector e=Vector::Random(42)*.03;
+    e.tail(12).setZero();
+    const auto step=detail::schmidt(P,e,eq,12);
+    close(step.delta,-K*z-M*e,1e-10,"gain mapped to wrong chart");
+    close(step.covariance,M*P*M.transpose()+K*C*K.transpose(),1e-10,"clone posterior");
+    std::cout<<"PASS eq.7-9 finite differences max="<<err
+             <<", link to absolute, shared translation, dense Schmidt\n";
 }
 
 void schmidtReference() {

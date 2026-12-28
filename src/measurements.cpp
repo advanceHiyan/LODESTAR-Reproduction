@@ -67,14 +67,29 @@ double score(const Six& h, const Spectrum& s, bool weak_only, bool normalize) {
 } // namespace
 
 std::vector<Pose> coupledPoses(const std::vector<Pose>& prior, const std::vector<Pose>& iter) {
-    // (6)-(7). Freeze relative transforms at prediction, apply a local
-    // perturbation at each link. These virtual poses are for h(x) only.
+    // Nonlinear reference for (6)-(7). Only the first perturbation is
+    // absolute. Each later perturbation is the innovation of one link.
     std::vector<Pose> poses = iter;
     for (size_t i=1; i<iter.size(); ++i) {
         poses[i].R = poses[i-1].R * prior[i-1].R.transpose() * iter[i].R;
         poses[i].p = poses[i-1].p - prior[i-1].p + iter[i].p;
     }
     return poses;
+}
+
+Matrix linkDifferential(const std::vector<Pose>& poses) {
+    // Differentiate (7) at the current linearization point. Given right
+    // perturbations a of the ABSOLUTE pose clones, the link error l is
+    // l_Ri = a_Ri - R_i^T R_(i-1) a_R(i-1), l_pi = a_pi - a_p(i-1).
+    // This also covers an age gap left by partial sliding. The IMU's 12
+    // non-pose columns stay in place. D maps from the chart of P to H_9.
+    const int dim=offset(static_cast<int>(poses.size()));
+    Matrix D=Matrix::Identity(dim,dim);
+    for (int i=1; i<static_cast<int>(poses.size()); ++i) {
+        D.block<3,3>(offset(i),offset(i-1))=-poses[i].R.transpose()*poses[i-1].R;
+        D.block<3,3>(offset(i)+3,offset(i-1)+3)=-Mat::Identity();
+    }
+    return D;
 }
 
 Eigen::RowVectorXd row(const std::vector<Pose>& poses, int i, const Plane& m) {
@@ -138,9 +153,11 @@ Selection select(const std::vector<Pose>& poses, const Data& data, int active, c
 
 NormalEquations accumulate(const std::vector<Pose>& poses, const Data& data,
                            const Selection& selected, double variance) {
-    // Eq. (9) factorizes into h_0^T L_i. This avoids materializing N x state
-    // or N x N matrices and still includes ALL intervening pose blocks.
+    // Use H_9 D with the absolute covariance, equivalently H_9 with D P D^T
+    // and the gain mapped back BEFORE freezing absolute Schmidt rows.
+    // Factoring the 6-column geometry avoids a point-count sized matrix.
     const int dim = offset(static_cast<int>(poses.size()));
+    const Matrix D = linkDifferential(poses);
     NormalEquations eq{Matrix::Zero(dim,dim),Vector::Zero(dim)};
     for (int i=0; i<static_cast<int>(poses.size()); ++i) {
         if (selected.keep[i].empty()) continue;
@@ -153,7 +170,7 @@ NormalEquations accumulate(const std::vector<Pose>& poses, const Data& data,
             g.noalias() += h*h.transpose();
             v += z*h;
         }
-        const Matrix L = lift(poses,i);
+        const Matrix L = lift(poses,i)*D;
         eq.info.noalias() += L.transpose()*g*L;
         eq.grad.noalias() += L.transpose()*v;
     }

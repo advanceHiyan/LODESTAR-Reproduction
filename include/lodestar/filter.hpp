@@ -96,6 +96,8 @@ struct Correction {
 namespace detail {
 using Data = std::vector<const Planes*>;
 std::vector<Pose> coupledPoses(const std::vector<Pose>& prior, const std::vector<Pose>& iter);
+// Eq. (9) acts on successive link errors. P and boxplus use absolute poses.
+Matrix linkDifferential(const std::vector<Pose>& poses);
 Eigen::RowVectorXd row(const std::vector<Pose>& poses, int index, const Plane& m);
 Selection select(const std::vector<Pose>& poses, const Data& data, int active, const Options& opt);
 NormalEquations accumulate(const std::vector<Pose>& poses, const Data& data,

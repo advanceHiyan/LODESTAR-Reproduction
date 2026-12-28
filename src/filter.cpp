@@ -57,11 +57,13 @@ Report Filter::update(double time, const Matcher& match, bool collect_points) {
     for (int k=0; k<opt_.iterations; ++k) {
         current = match(iter.front());
         if (current.empty()) return out; // transactional rollback, IMU only
-        const auto poses = detail::coupledPoses(prior,iter);
-        out.selection = detail::select(poses,data,active_,opt_);
+        // (8) is evaluated at each nominal pose. In (7) the local increments
+        // are relative, while our stored poses, covariance and steps are
+        // absolute. Accumulate converts (9) to this same chart.
+        out.selection = detail::select(iter,data,active_,opt_);
         if (std::all_of(out.selection.keep.begin(),out.selection.keep.end(),
                         [](const auto& v){return v.empty();})) return out;
-        auto eq = detail::accumulate(poses,data,out.selection,opt_.variance);
+        auto eq = detail::accumulate(iter,data,out.selection,opt_.variance);
         const Vector d = difference(prior,iter,x_,now);
         const Matrix T = transport(d,n);
         auto step = detail::schmidt(T*P_*T.transpose(),T*d,eq,6*out.fixed);
