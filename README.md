@@ -1,17 +1,17 @@
 # LODESTAR 论文复现 · 基于 FAST-LIO2
 
-Unofficial research implementation of LODESTAR for LiDAR–inertial odometry. The reconstructed full filter diverged on the Hawkins Long Corridor sequence. The published accuracy has not been reproduced.
+Unofficial research implementation of LODESTAR for LiDAR–inertial odometry. The corrected full filter completes Hawkins Long Corridor without runaway drift. The paper’s reported accuracy has not been reproduced.
 
 基于[论文](https://doi.org/10.1109/LRA.2025.3634906)附带的 FAST-LIO2 代码、作者提供的传感器配置和论文式 (1)–(16) 独立实现。提供 ROS1 在线节点、Windows / Linux 离线回放、合成运动生成器和六种运行模式。仓库不含论文全文、原始数据集及其他对照项目。
 
-**长廊实测结论**[Hawkins Long Corridor 全序列实验](docs/hawkins.md)覆盖 2,777 帧点云、55,957 条 IMU。按 EVO 刚体对齐后的三维位置 RMSE 计算，本项目的单帧模式为 3.640 m，默认 LODESTAR 复现版发散至 2,244.882 m。等待 IMU 静稳再启动后，两者分别为 2.758 m 和 42.223 m。**本实现尚未复现论文报告的精度。**
+**长廊实测**　[Hawkins 全序列报告](docs/hawkins.md)覆盖 2,777 帧点云和 55,957 条 IMU。原实现把绝对位姿误差当作相邻帧的相对误差重复累加。统一误差坐标后，完整模式三维位置 RMSE 从 2,244.882 m 降到 3.612 m。继续按补充包校正启动、迭代和入图流程后，完整模式为 **3.3705 m**，本项目单帧模式为 6.9147 m。静稳启动时分别为 2.5188 m 和 2.7696 m。**仍未达到论文表 III 的 1.386 m。**
 
 已验证 42 维窗口滤波、数据剪枝与补点、Windows 和 ROS Noetic 构建、HILTI Basement 4 的约 2.6 秒片段和带真值的 10 秒合成测试。长廊实验使用 Windows 离线程序，恢复包的处理方式与对照限制见下文。
 
 - [长廊数据恢复及实验报告](docs/hawkins.md) · [十组指标 CSV](results/hawkins_metrics.csv) · [轨迹与误差图](results/hawkins_comparison.png)
 - [论文、补充代码、公式与实现选择](docs/reproduction.md)
 - [实测结果、真值覆盖和限制](docs/validation.md)
-- [六种模式的合成测试指标](results/motion_metrics.csv) · [真实 Livox 轨迹](results/hilti_b4_head.tum) · [逐帧诊断](results/hilti_b4_head.csv)
+- [六种模式的合成测试指标](results/motion_metrics.csv) · [旧版真实 Livox 轨迹](results/hilti_b4_head.tum) · [逐帧诊断](results/hilti_b4_head.csv)
 
 ![Hawkins 长廊实测，左侧从首帧启动，右侧等待 IMU 静稳](results/hawkins_comparison.png)
 
@@ -114,7 +114,7 @@ rosbag play runs/ros01/demo.bag
 ## 如何排查一次运行
 
 1. 确认启动时静止、雷达与 IMU 已同步、时间单调、话题与 YAML 相符。`extrinsic_R/T` 表示 LiDAR 到 IMU 的变换。测量插件默认假设外参已知。初始 IMU 估计需要重力方向和角速度偏置。
-2. 查看 `.csv` 的 `stage`。`initializing` 等待 IMU，`initialized` 完成初始化，`seed` 建图，`updated` 正常更新，`imu_only` 本帧没有雷达更新，`stale` 为非递增帧尾。长期 `imu_only` 要检查时间单位、外参与配准范围。无回波时不会凭空恢复位置。
+2. 查看 `.csv` 的 `stage`。`time_origin` 消耗首个同步组以设置时间起点，`initializing` 等待 IMU，`initialized` 完成初始化，`seed` 建图，`updated` 正常更新，`imu_only` 本帧没有雷达更新，`stale` 为非递增帧尾。长期 `imu_only` 要检查时间单位、外参与配准范围。无回波时不会凭空恢复位置。
 3. 同一帧查看 `chi_current`、`chi_pruned`、`chi_final`。分别为单帧原始、当前与活动帧剪枝堆叠后、最终选点后的条件数。`inf` 表示缺秩或该阶段无值。`chi_tail` 控制活动区末帧的去留。`active/fixed` 是本轮更新前槽位数量，`promote/discard` 是更新后的滑动动作。`current_used/active_used/fixed_used` 统计最后一次迭代的实际入选点。
 4. `.tum` 每行是 `timestamp tx ty tz qx qy qz qw`，时间取雷达帧尾，位姿对应 IMU 原点。需要先统一传感器参考点、时间戳和评测轨迹坐标系。表 IV、VI 的 HILTI 2022 分数及 NTU-VIRAL 的官方流程应单独评测。
 5. ROS 发布 `/odometry`、`/path`、`/cloud_registered`、`/calc_time` 和 `/localizability`。`effective:=true` 增加当前、活动、固定三类选点的可视化，话题分别为 `/cloud_registered_effective`、`/cloud_sw_effective`、`/cloud_schmidt_effective`。`/saved_ikdtree` 由 YAML 的 `ikd_visualize_en` 控制。`/lodestar/diagnostics` 依次给出时间、三个条件数、三类点数、升入固定区、丢弃、更新成功、活动槽数、固定槽数。
