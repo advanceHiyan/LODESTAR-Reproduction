@@ -21,6 +21,9 @@ def plot(ref, aligned, path):
     navy, gray, grid = "#102d42", "#4b6377", "#e0e7ed"
     colors = ["#265daf", "#ca5228"]
     labels = [label("单帧 baseline", "Single-frame baseline"), "LODESTAR"]
+    peaks = [float(np.max(aligned[prefix+key][2]))
+             for prefix in starts for key in ("baseline", "lodestar")]
+    log_scale = max(peaks) > 10 * max(1e-9, min(peaks))
     style = {"font.size":11, "axes.spines.top":False, "axes.spines.right":False,
              "axes.spines.left":False, "axes.edgecolor":grid, "axes.unicode_minus":False,
              "xtick.color":gray, "ytick.color":gray, "axes.labelcolor":gray}
@@ -65,7 +68,11 @@ def plot(ref, aligned, path):
                            transform=error.transAxes, fontsize=11)
             error.set_xlim(0, ref[-1,0]-ref[0,0])
             # A diverging trajectory can otherwise hide the entire baseline.
-            error.set_yscale("log")
+            if log_scale:
+                error.set_yscale("log")
+            else:
+                error.set_ylim(0., max(.01, 1.08*max(peaks)))
+                error.yaxis.set_major_locator(MaxNLocator(5))
             error.minorticks_off()
             error.yaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda x, _: f"{x:g}"))
             error.set_xlabel(label("距首个真值的时间 (s)", "Time from first reference (s)"))
@@ -75,8 +82,9 @@ def plot(ref, aligned, path):
                 ax.grid(axis="y", color=grid, lw=.8)
                 ax.tick_params(length=0, labelsize=9, pad=6)
             xy.yaxis.set_major_locator(MaxNLocator(5))
-        fig.text(.04, .030, label("标注数值为各次运行的三维位置 RMSE。下排纵轴使用对数刻度，两组范围不同。",
-                                  "Labels show 3D position RMSE. Error panels use logarithmic scales with different limits."),
+        note = (label("下排纵轴为对数刻度。", "Logarithmic error scales.") if log_scale else
+                label("下排纵轴使用相同的线性刻度。", "Common linear error scale."))
+        fig.text(.04, .030, label("标注数值为三维位置 RMSE。", "Labels show 3D position RMSE. ")+note,
                  fontsize=10, color=gray)
         path.parent.mkdir(parents=True, exist_ok=True)
         fig.savefig(path, dpi=140, facecolor="white")
