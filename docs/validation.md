@@ -55,6 +55,7 @@ Livox 轨迹时间为 1630486019.698445320 至 1630486021.998702526，官方 [Ba
 ## 3. 构建、ROS 与数学检查
 
 - Windows x64 使用 MinGW-w64 GCC 14.2.0、C++17、Eigen 3.4.0。`scripts/build_windows.ps1` 从头编译和运行了测试，离线程序静态链接，大小约 1.41 MiB。当前版本再次完成独立编译和十组 Hawkins 回放，TUM 轨迹分别与首轮相同。
+- 本次修复后在 ROS Noetic、GCC 9.4、Eigen 3.3.7 下重新构建 ROS 节点、离线程序、IKFoM 对照和数值测试。CTest 1/1 通过。原版节点每种配置跑了三遍，项目 ROS 完整模式跑了两遍，各自的 TUM 文件逐字节相同。独立的 ROS 实验和逐点时间校验见[长廊报告](hawkins.md)。
 - 修复前 ROS Noetic 用官方 `ros:noetic-ros-base`、Ubuntu 20.04、GCC 9.4.0、Eigen 3.4.0，`catkin_make -j2 -DCMAKE_BUILD_TYPE=Release -DLODESTAR_EIGEN_DIR=/eigen` 完成。`ctest --output-on-failure` 通过 1/1 个复合测试。十份传感器配置各自加载并通过 `rosnode ping`。容器未安装 `tf2_ros`，故未实测可选 TF 广播和 RViz 窗口。
 - 修复前真实片段用 `rosbag play -r 0.8` 播放。两种雷达分别得到 24 个位姿，ROS 与 Linux 离线输出 TUM 字节完全相同。合成 rosbag 以 1.5 倍速播放，ROS 输出 99 个位姿，与 Linux 离线输出相同。`/cloud_schmidt_effective` 第一次非空包含 266 个点。三段轨迹与 Windows 离线输出统一 LF 换行后 SHA-256 均一致。
 - [C++ 测试](../tests/test.cpp) 覆盖五个位姿上的链式雅可比，中心差分最大绝对误差 5.52×10⁻¹⁰。压缩法方程与显式 H 对照通过。对满秩 42 和秩 30 的半正定先验，以测量空间稠密增益、非均匀对角噪声、Joseph 更新为参照，Windows 上最大协方差 Frobenius 差约 1.22×10⁻¹⁴。
@@ -63,6 +64,6 @@ Livox 轨迹时间为 1630486019.698445320 至 1630486021.998702526，官方 [Ba
 
 ## 4. SubT-MRS Hawkins 长廊与评测范围
 
-在恢复后的完整雷达与 IMU 序列上跑了六种模式、两组初始化对照和两组窗口消融。主实验匹配 1,385 个真值中的 1,363 个。完整模式的位置 RMSE 为 1.7543 m，本项目单帧模式为 1.7287 m。详见[长廊报告](hawkins.md)和[十组指标](../results/hawkins_metrics.csv)。
+在恢复后的完整雷达与 IMU 序列上跑了六种模式、两组初始化对照和两组窗口消融。主实验匹配 1,385 个真值中的 1,363 个。完整模式的位置 RMSE 为 1.7543 m，本项目单帧在 Eigen 3.4.0 下为 1.7287 m，在 3.3.7 下为 2.6023 m。补充包原版 ROS 节点按原始配置为 3.3090 m，按实际逐点时间单位为 2.9004 m。详见[长廊报告](hawkins.md)和[十组指标](../results/hawkins_metrics.csv)。
 
 没有完整回放五个数据集。表 II–VI 的其余序列、官方 HILTI 2022 分数、NTU-VIRAL 评测和图 3 显著性尚未验证。程序 CSV 的 `ms` 从同步后统计到生成输出，未计入解压、线格式解码、ROS 通信和日志落盘，不能直接与论文图 5 比较。

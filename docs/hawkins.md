@@ -2,7 +2,7 @@
 
 [LODESTAR 论文](https://doi.org/10.1109/LRA.2025.3634906)表 III 报告的 FAST-LIO2 与 LODESTAR 位置误差分别为 3.113 m 和 1.386 m。这里给出同一条长廊上独立复现的修复过程。**完整模式已消除原来的千米级发散，尚未复现论文精度。** 表中 `baseline` 始终表示本项目的单帧实现，使用 18 维 IMU 误差状态及已知外参。补充包 FAST-LIO2 使用 23 维误差状态，两者应分开报告。
 
-[十组指标 CSV](../results/hawkins_metrics.csv) · [恢复脚本](../scripts/prepare_hawkins.py) · [评测脚本](../scripts/evaluate_hawkins.py) · [修复前的实验记录](https://github.com/advanceHiyan/LODESTAR-Reproduction/blob/4b95185/docs/hawkins.md)
+[十组指标 CSV](../results/hawkins_metrics.csv) · [原版 ROS 与复现](../results/hawkins_references.csv) · [恢复脚本](../scripts/prepare_hawkins.py) · [评测脚本](../scripts/evaluate_hawkins.py) · [修复前的实验记录](https://github.com/advanceHiyan/LODESTAR-Reproduction/blob/4b95185/docs/hawkins.md)
 
 ![全程与静稳触发条件下的两组轨迹和三维位置误差](../results/hawkins_comparison.png)
 
@@ -42,6 +42,27 @@
 
 完整模式的位置 RMSE 比同前端、同状态定义的单帧高 0.0256 m，比论文报告的 1.386 m 高 0.3683 m。静稳触发时完整模式比单帧低 0.1002 m。仅固定帧的消融最低，不能据此断言完整方法有效。上表的论文第一行指作者所用的 FAST-LIO2。本次没有复现论文中的方法排名。
 
+### 直接运行补充包 FAST-LIO2
+
+在 Linux 下用补充材料的 `baseline` 目录构建 `fastlio_mapping`。编译完与原件逐文件比较，只多出一个空的 `Log` 目录。此处使用原版消息同步、IMU 初始化和去畸变、PCL、ikd-Tree、23 维 IKFoM 和 ROS 里程计发布。真值只进入离线评测。
+
+[原版与复现对照 CSV](../results/hawkins_references.csv) 包含两个原版节点、同前端 IKFoM、项目单帧和完整模式的结果。没有项目内部逐帧诊断的外部节点对应列留空。以下均为首帧启动，最后一列先取共同的真值时刻，再分别拟合 SE(3)。
+
+| 实际运行的节点或程序 | 输出位姿 | 10 ms 配对 | RMSE (m) | 共同 1,363 点 RMSE (m) |
+|---|---:|---:|---:|---:|
+| 补充包 ROS 原始 YAML，纳秒 | 2,773 | 1,385 | 3.3090 | 3.3112 |
+| 补充包 ROS，仅改为秒 | 2,774 | 1,363 | 2.9004 | 2.9004 |
+| 项目前端接补充包 IKFoM | 2,775 | 1,363 | 2.7750 | 2.7750 |
+| 项目单帧，Windows，Eigen 3.4.0 | 2,775 | 1,363 | 1.7287 | 1.7287 |
+| 项目完整模式，Windows，Eigen 3.4.0 | 2,775 | 1,363 | 1.7543 | 1.7543 |
+| 项目完整模式，ROS，Eigen 3.3.7 | 2,775 | 1,363 | 1.7543 | 1.7543 |
+
+**时间单位改变了实际观测。** 这份恢复包的 VLP-16 `time` 为单精度相对秒。各帧最后一个回波距帧头 69.342–100.839 ms。补充包 `preprocess.cpp` 按 `timestamp_unit: 3` 将该数乘 10⁻⁶ 转为毫秒，`laserMapping.cpp` 再除 1,000 转回秒。在本序列的 Unix 时间处，约 10⁻¹⁰ s 的偏移加到帧头后舍入为零。这样会改变 IMU 分组、去畸变和输出时刻。将单位改为 `0` 后，原版节点按末回波时间输出。仅凭当前包与 YAML 的不匹配，无法确定作者实验时输入点云的单位。
+
+前四个点云帧头之前的累计 IMU 数为 0、6、27、47，按实际末回波统计为 6、27、47、67。两组原版都先跳过第一帧，按帧头同步的一组需要多一帧 IMU 初始化。原版不发布首个建图位姿，本项目保留这个位姿。原版三次完整回放都通过逐帧时间检查，两个配置各自的轨迹文件逐字节一致。项目 ROS 完整模式与 Linux 离线同一时刻的位置最大差小于 10⁻⁹ m。
+
+**怎样理解这个差距。** 在同一批真值上，原版仅校正时间单位，RMSE 降低 0.411 m。改用本项目前端同时保留原版 IKFoM 后又降低约 0.125 m，这里涉及帧尾 IMU 插值、体素点顺序、平面运算精度等多处差异。要判断退化策略本身的作用，应在相同前端、相同状态定义和相同构建环境下对比单帧与完整模式。直接拿 3.3090 m 和 1.7543 m 相减会混入这些变化。
+
 ### 补充包滤波器对照
 
 [测试适配器](../tests/ikfom_reference.cpp)直接包含作者的 `baseline/include/use-ikfom.hpp` 和 `IKFoM_toolkit`，运行其 23 维状态、预测与迭代更新。只替换本项目的单帧滤波器，保留同一解码、去畸变、平面匹配、ikd-Tree 和已知外参。此项隔离滤波器的影响，不涵盖原版的 ROS 消息同步和 PCL 前端。
@@ -52,7 +73,29 @@
 | 本项目 18 维单帧，三维重力 | 1.7287 | 2.6364 |
 | 本项目 42 维完整模式 | 1.7543 | 2.5362 |
 
-两次编译所得 IKFoM 对照轨迹也逐字节一致。原版球面约束会在迭代中保持重力模长，三维加法模型只在初始化处与球面模型一阶等价。两者的差距不能算作退化策略的增益。
+Windows 下两次编译所得 IKFoM 对照轨迹也逐字节一致。原版球面约束会在迭代中保持重力模长，三维加法模型只在初始化处与球面模型一阶等价。两者的差距不能算作退化策略的增益。
+
+### 单帧对 Eigen 版本敏感
+
+在同一个 Linux 容器里固定数据、源码、GCC 9.4、`-O3 -DNDEBUG -std=c++17`，两次离线构建仅更换 Eigen 头文件目录。对照 `flags.make` 确认这一差异。另用启用 ROS 的构建核对，系统 Eigen 下的离线可执行文件与关闭 ROS 时逐字节相同。下表列出 10 ms 容差下的三维位置 RMSE，单位 m。见 [Linux 两套构建的 22 行指标](../results/hawkins_builds.csv) 和 [Windows 主表](../results/hawkins_metrics.csv)。
+
+| 模式 | Windows，3.4.0 | Linux，3.4.0 | Linux，3.3.7 |
+|---|---:|---:|---:|
+| 单帧 `baseline` | 1.7287 | 1.7287 | 2.6023 |
+| `vanilla_sw` | 1.7164 | 1.7164 | 1.7164 |
+| `vanilla_schmidt` | 2.9324 | 2.9324 | 2.9324 |
+| `da_askf` | 1.7223 | 1.7223 | 1.7223 |
+| `da_de` | 1.7310 | 1.7310 | 1.7310 |
+| `lodestar` | 1.7543 | 1.7543 | 1.7543 |
+| 静稳触发后单帧 | 2.6364 | 2.6364 | 2.6364 |
+| 静稳触发后 LODESTAR | 2.5362 | 2.5362 | 2.5362 |
+| 仅活动帧 `active_only` | 2.4745 | 2.4745 | 2.4745 |
+| 仅固定帧 `fixed_only` | 1.7075 | 1.7075 | 1.7075 |
+| 同前端 IKFoM | 2.7750 | 2.7750 | 2.7750 |
+
+完整模式在三种构建中均为 1.7543 m。**相对单帧的结论随 Eigen 变化。** 在 3.3.7 下低 0.8481 m，在 3.4.0 下高 0.0256 m。其余模式的 RMSE 保留四位小数相同。单帧在 Windows 和 Linux 统一使用 3.4.0 时，位置最大差约 2.24 × 10⁻⁹ m。复核单帧结论时应报告构建版本。
+
+从零开始给点云编号，单帧模式按 Eigen 3.4.0 和 3.3.7 的顺序比较，两套 Linux 构建先出现极小数值差异，随后第 335 帧的匹配数变为 934 与 933，第 336 帧的体素数变为 1,461 与 1,460，第 340 帧地图点数不同，第 352 帧迭代次数不同。匹配、体素和收敛门限都是离散决定，后续地图也随之分叉。这个实验隔离了版本敏感性，尚未锁定 Eigen 内部第一个产生舍入差异的指令，也不足以判断哪个版本更准确。
 
 ### 轨迹与选点检查
 
@@ -144,4 +187,53 @@ cmake --build build --target ikfom_reference -j2
 python3 -B scripts/replay.py "$bag" --config subt_longcorridor --mode baseline --exe build/ikfom_reference --out runs/ref/ikfom
 python3 -B scripts/replay.py "$bag" --config subt_longcorridor --mode baseline --exe build/ikfom_reference --wait-still --out runs/ref/quiet_ikfom
 python3 -B scripts/evaluate_hawkins.py "$gt" runs/ref/ikfom.tum runs/ref/quiet_ikfom.tum --out runs/ref/metrics.csv
+```
+
+### 原版 ROS 节点复跑
+
+实测环境为 `ros:noetic-perception` 的 Linux amd64 镜像，清单摘要为 `sha256:ef5fdebeaa881604208c067f96d42b61331825309e559c093e24e9e89c7d3d2e`。系统为 Ubuntu 20.04、GCC 9.4、PCL 1.10、Eigen 3.3.7、4 个逻辑核。原版 CMake 选择了 2 个 OpenMP 线程。使用 `catkin_make -j1 -DCMAKE_CXX_FLAGS_DEBUG=-g0` 去掉调试符号，保留原有优化选项。
+
+1. 新建独立 catkin 工作空间，在 `src` 中放入补充包的 `baseline` **副本**，创建 `baseline/Log`。准备 `livox_ros_driver` 的消息定义及生成目标。本次只编译了 [CustomPoint 和 CustomMsg](https://github.com/Livox-SDK/livox_ros_driver/tree/master/livox_ros_driver/msg) 消息，Hawkins 不读取 Livox 数据。编译工作空间并加载 `devel/setup.bash`。
+2. 用隔离的 `roscore`，不要与设备采集或其他回放共用。需要项目 ROS 对照时，再用 `source /path/to/lodestar_ws/devel/setup.bash --extend` 加载本项目，确认 `rospack find baseline` 和 `rospack find lodestar` 都能找到包。
+3. 回到本仓库根目录，在已加载环境的终端里执行下列命令。第一条回放用 Noetic 的 Python 3，第二条评分使用装有 EVO 的环境。`run` 指向前面十组离线实验的目录，`bag` 和 `gt` 同上。
+
+```bash
+python3 -B scripts/replay_supplement.py "$bag" --out runs/native --with-lodestar
+python3 -B scripts/evaluate_hawkins.py "$gt" "$run/baseline.tum" "$run/lodestar.tum" runs/ref/ikfom.tum \
+  --external runs/native/fastlio_yaml.tum --external runs/native/fastlio_seconds.tum \
+  --external runs/native/lodestar_ros.tum --out runs/native/references.csv
+```
+
+仅运行原版时，省略 `--with-lodestar` 和对应的 `--external runs/native/lodestar_ros.tum`。脚本从 `roslaunch --dump-params baseline subt_longcorridor.launch` 读取设置，区分节点命名空间和输出话题。用同一个同步发布器向各节点转发每种消息，限制未处理点云积压量。Noetic 会对同步发布的 `queue_size=None` 给出提示。脚本核对消息数、位姿数、每帧时间戳（容差 1 μs）和连续性，专用于上述恢复包。全程没有向节点输入真值。
+
+### Linux 版本对照复跑
+
+从仓库根目录运行。把 `eigen34` 改成 3.4.0 的头文件目录，确保系统 `/usr/include/eigen3` 是 3.3.7。`base_include` 为补充包原版 `baseline/include`，`bag`、`gt` 同上。指标表中 `_linux` 指系统 3.3.7，`_eigen34` 指同一 Linux 上显式指定的 3.4.0。生成的 22 条轨迹一起评测，因此共同真值集合包含 1,353 个时刻。
+
+```bash
+set -e
+tracks=()
+for v in linux eigen34; do
+    headers=/usr/include/eigen3
+    if [[ "$v" == eigen34 ]]; then headers="$eigen34"; fi
+    dir="build-$v"
+    cmake -S . -B "$dir" -DLODESTAR_ROS=OFF -DLODESTAR_EIGEN_DIR="$headers" -DLODESTAR_FASTLIO_INCLUDE="$base_include"
+    cmake --build "$dir" --target lodestar_replay ikfom_reference -j2
+    replay_one() {
+        local result="runs/$v/${1}_$v" exe="$dir/$2"
+        shift 2
+        python3 -B scripts/replay.py "$bag" --config subt_longcorridor --exe "$exe" --out "$result" "$@"
+        tracks+=("$result.tum")
+    }
+    for mode in baseline lodestar da_askf da_de vanilla_sw vanilla_schmidt; do
+        replay_one "$mode" lodestar_replay --mode "$mode"
+    done
+    for mode in baseline lodestar; do
+        replay_one "quiet_$mode" lodestar_replay --mode "$mode" --wait-still
+    done
+    replay_one active_only lodestar_replay --mode lodestar --fixed 0
+    replay_one fixed_only lodestar_replay --mode lodestar --active 0
+    replay_one ikfom ikfom_reference --mode baseline
+done
+python3 -B scripts/evaluate_hawkins.py "$gt" "${tracks[@]}" --out runs/builds.csv
 ```

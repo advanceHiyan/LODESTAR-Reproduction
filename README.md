@@ -4,11 +4,14 @@ Unofficial research implementation of LODESTAR for LiDAR–inertial odometry. Th
 
 基于[论文](https://doi.org/10.1109/LRA.2025.3634906)附带的 FAST-LIO2 代码、作者提供的传感器配置和论文式 (1)–(16) 独立实现。提供 ROS1 在线节点、Windows / Linux 离线回放、合成运动生成器和六种运行模式。仓库不含论文全文、原始数据集及其他对照项目。
 
-**长廊实测**　[Hawkins 全序列报告](docs/hawkins.md)覆盖 2,777 帧点云和 55,957 条 IMU。修正跨帧误差坐标后，完整模式的三维位置 RMSE 从 2,244.882 m 降到 3.612 m。继续核对 FAST-LIO2 的启动、迭代、入图和重力先验后降到 **1.7543 m**。本项目的单帧为 **1.7287 m**，同前端接补充包原版 IKFoM 为 2.7750 m。完整模式改善了平移条件数，位置误差比本项目单帧高 2.56 cm。**仍未复现论文表 III 的 1.386 m 和方法排名。**
+**长廊实测**　[Hawkins 全序列报告](docs/hawkins.md)覆盖 2,777 帧点云和 55,957 条 IMU。修正跨帧误差坐标后，完整模式的三维位置 RMSE 从 2,244.882 m 降到 3.612 m。继续核对 FAST-LIO2 的启动、迭代、入图和重力先验后降到 **1.7543 m**。这个结果在 Windows、Linux、ROS1 上一致。**仍未复现论文表 III 的 1.386 m 和方法排名。**
 
-已验证 42 维窗口滤波、数据剪枝与补点、Windows 和 ROS Noetic 构建、HILTI Basement 4 的约 2.6 秒片段和带真值的 10 秒合成测试。长廊实验使用 Windows 离线程序，恢复包的处理方式与对照限制见下文。
+直接编译补充包原版 FAST-LIO2，照原 YAML 为 **3.3090 m**。这份点云记录的是相对秒，仅改时间单位后为 **2.9004 m**。本项目单帧使用不同的前端和 18 维状态，换用 Eigen 3.3.7 和 3.4.0 后分别为 **2.6023 m** 和 **1.7287 m**。完整模式改善了平移条件数，但使用 Eigen 3.4.0 时位置误差比同构建单帧高 2.56 cm。原版与完整模式之间的误差差距无法全部归因于退化处理。
+
+已验证 42 维窗口滤波、数据剪枝与补点、Windows 和 ROS Noetic 构建、HILTI Basement 4 的约 2.6 秒片段和带真值的 10 秒合成测试。长廊实验包括原版 ROS 节点、项目 ROS 节点、两种平台的离线回放和同前端 IKFoM 对照。
 
 - [长廊数据恢复及实验报告](docs/hawkins.md) · [十组指标 CSV](results/hawkins_metrics.csv) · [轨迹与误差图](results/hawkins_comparison.png)
+- [原版与复现对照 CSV](results/hawkins_references.csv) · [原版 ROS 复跑脚本](scripts/replay_supplement.py) · [Eigen 版本对照](results/hawkins_builds.csv)
 - [论文、补充代码、公式与实现选择](docs/reproduction.md)
 - [实测结果、真值覆盖和限制](docs/validation.md)
 - [六种模式的合成测试指标](results/motion_metrics.csv) · [旧版真实 Livox 轨迹](results/hilti_b4_head.tum) · [逐帧诊断](results/hilti_b4_head.csv)
@@ -55,7 +58,7 @@ python -B scripts/replay.py 'D:\datasets\Long_Corridor.bag' --config subt_longco
 
 ## ROS1 编译与运行
 
-测试环境为 Ubuntu 20.04、ROS Noetic、GCC 9.4、Eigen 3.4、CMake 和 C++17。依赖 `roscpp`、`topic_tools`、`geometry_msgs`、`sensor_msgs`、`std_msgs`、`nav_msgs`、Eigen 和 pthread。检测到 `tf2_ros` 时额外广播 `map → body`。RViz 为可选项。节点按 ROS1 原始线格式解码 Livox CustomMsg，回放已有 bag 无需编译 Livox SDK。真实设备采集仍需要相应驱动。
+测试环境为 Ubuntu 20.04、ROS Noetic、GCC 9.4、Eigen 3.3.7 或 3.4.0、CMake 和 C++17。复核 Windows 主表时建议明确指定 Eigen 3.4.0，并记录版本。依赖 `roscpp`、`topic_tools`、`geometry_msgs`、`sensor_msgs`、`std_msgs`、`nav_msgs`、Eigen 和 pthread。检测到 `tf2_ros` 时额外广播 `map → body`。RViz 为可选项。节点按 ROS1 原始线格式解码 Livox CustomMsg，回放已有 bag 无需编译 Livox SDK。真实设备采集仍需要相应驱动。
 
 以下命令从项目根目录开始，在新建的 catkin 工作空间中将源码链接为 `src/lodestar`。
 
