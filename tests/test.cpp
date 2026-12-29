@@ -233,6 +233,44 @@ void modes() {
     std::cout<<"PASS six modes\n";
 }
 
+void fastlioSchedule() {
+    Options opt;
+    opt.mode=Mode::Single;
+    Filter f(opt);
+    int searches=0;
+    auto balanced=axes(5,4,3);
+    auto match=[&](const Pose&){++searches; return balanced;};
+    auto report=f.update(0.,match);
+    check(report.updated && searches==2 && report.iterations==2,
+          "verify convergence with a second match");
+    // Repeated IEKF iterations consume this measurement only once.
+    check(std::abs(f.covariance()(3,3)-opt.variance/(5+opt.variance))<1e-11,
+          "same scan consumed twice");
+    f.initialize(State{});
+    searches=0;
+    for (auto& m:balanced) m.b-=.1;
+    report=f.update(.1,match);
+    check(report.updated && searches==2 && report.iterations==3,
+          "reuse neighbors before convergence");
+    Plane plane{Vec::UnitX(),Vec::UnitX(),-1.,0,.1};
+    Pose shifted;
+    shifted.p.x()=.2;
+    check(plane.accepts(Pose{}) && !plane.accepts(shifted),"stale plane gate");
+
+    Config cfg;
+    cfg.init_num=10;
+    Odometry lio(cfg);
+    for(int i=0;i<=40;++i)
+        lio.push(Imu{i/200.,Vec(0.,0.,i<=20?.7:.01),Vec(0.,0.,9.81)});
+    lio.push(Scan{0.,.1,{}});
+    lio.push(Scan{.1,.2,{}});
+    Output out;
+    check(lio.next(out) && out.stage=="time_origin","first synchronized group");
+    check(lio.next(out) && out.stage=="initialized" && std::abs(out.state.bg.z()-.01)<1e-12,
+          "discarded group contaminated gyro mean");
+    std::cout<<"PASS FAST-LIO2 synchronization, rematching and posterior count\n";
+}
+
 struct Wire : std::vector<uint8_t> {
     template<class T> void put(T x) {
         const auto p=reinterpret_cast<const uint8_t*>(&x);
@@ -314,13 +352,16 @@ void pipeline() {
         }
         lio.push(std::move(scan));
         check(lio.next(out),"sync failed");
+        if (k==0) check(out.stage=="time_origin","first synchronized group was used");
+        if (k==1) check(out.stage=="initialized","initialization after first group");
+        if (k==2) check(out.stage=="seed","missing map seed");
         if (k==12) check(out.stage=="imu_only" && out.registered.empty(),"stale cloud");
         if (out.report.updated) {
             ++updates;
             compensation+=out.report.fixed_used>0;
         }
     }
-    check(updates==11 && compensation>=1,"pipeline did not enter compensation");
+    check(updates==10 && compensation>=1,"pipeline did not enter compensation");
     check(out.state.p.norm()<1e-7 && out.map_size>1000,"stationary trajectory");
     std::cout<<"PASS stationary room -> corridor -> dropout -> recovery, updates="<<updates
              <<" compensated="<<compensation<<" drift="<<out.state.p.norm()<<" m\n";
@@ -333,6 +374,7 @@ int main() {
         selection();
         sliding();
         modes();
+        fastlioSchedule();
         decoding();
         pipeline();
     } catch (const std::exception& e) {

@@ -58,7 +58,6 @@ struct Map::Impl {
     Config cfg;
     BoxPointType box{};
     std::vector<Points> neighbors;
-    std::vector<uint8_t> matched;
     bool initialized=false;
     explicit Impl(const Config& c) : cfg(c) { tree.set_downsample_param(c.voxel); }
 };
@@ -109,12 +108,10 @@ void Map::build(const Pose& pose, const Cloud& scan) {
 
 Planes Map::match(const Pose& pose, const Cloud& scan) {
     // Nearest five, squared distance <= 5, 0.1 m plane tolerance and
-    // FAST-LIO2 range-aware residual gate. Redo correspondences each iterate.
+    // FAST-LIO2 range-aware residual gate. Filter controls rematching.
     constexpr int K=5;
     auto& near=impl_->neighbors;
-    auto& valid=impl_->matched;
     near.resize(scan.size());
-    valid.assign(scan.size(),0);
     Planes rows;
     rows.reserve(scan.size());
     std::vector<float> squared;
@@ -131,24 +128,20 @@ Planes Map::match(const Pose& pose, const Cloud& scan) {
         const Vec unit=normal/norm;
         const double b=1./norm;
         if (((A*unit).array()+b).abs().maxCoeff()>.1) continue;
-        const double dist=std::abs(unit.dot(world)+b);
         const double range=(d-impl_->cfg.extrinsic.p).norm();
-        if (range<=0 || 1.-.9*dist/std::sqrt(range)<=.9) continue;
-        valid[i]=1;
-        rows.push_back({d,unit,b,i});
+        // 1 - 0.9 |z| / sqrt(range) > 0.9.
+        const Plane m{d,unit,b,i,std::sqrt(range)/9.};
+        if (m.accepts(pose)) rows.push_back(m);
     }
     return rows;
 }
 
-void Map::insert(const Pose& pose, const Cloud& scan, const Report& report) {
+void Map::insert(const Pose& pose, const Cloud& scan) {
     Points add, direct;
     const double voxel=impl_->cfg.voxel;
-    // Keep previously unseen surfaces for exploration. Matched points rejected
-    // by DA-DE cannot re-enter through the mapping path.
-    auto skip=impl_->matched;
-    for (int i : report.map_indices) skip.at(i)=0;
+    // FAST-LIO2 map_incremental considers every current downsampled point.
+    // DA-DE selects filter rows, not the geometry available to future scans.
     for (size_t i=0; i<scan.size(); ++i) {
-        if (skip[i]) continue;
         const Vec w=pose.transform(scan[i].xyz);
         const auto p=point(w,scan[i].intensity);
         const auto& near=impl_->neighbors[i];

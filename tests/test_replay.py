@@ -106,6 +106,28 @@ class RoundTripTest(unittest.TestCase):
 
 @unittest.skipUnless(importlib.util.find_spec("evo"), "requires evo")
 class MetricsTest(unittest.TestCase):
+    def test_ros_track_without_estimator_csv(self):
+        import evaluate_hawkins as ev
+        ref = np.zeros((5, 8))
+        ref[:, 0] = np.arange(5)
+        ref[:, 1:4] = [[0,0,0], [1,0,0], [0,1,0], [0,0,1], [1,1,1]]
+        ref[:, -1] = 1
+        with tempfile.TemporaryDirectory() as directory:
+            raw = Path(directory)/"fastlio.tum"
+            local = Path(directory)/"lodestar.tum"
+            np.savetxt(raw, ref[1:])
+            np.savetxt(local, ref)
+            local.with_suffix(".csv").write_text(
+                "time,stage,fixed_used\n"+"".join(f"{i},updated,0\n" for i in range(5)))
+            rows, _ = ev.score(ref, [local], [raw])
+            self.assertEqual([r["matched"] for r in rows], [5, 4])
+            self.assertEqual([r["common_matched"] for r in rows], [4, 4])
+            self.assertNotIn("fixed_frames", rows[1])
+            with self.assertRaises(FileNotFoundError):
+                ev.score(ref, [raw])
+            with self.assertRaises(ValueError):
+                ev.score(ref, [local], [local])
+
     def test_pose_alignment_without_scale_fit(self):
         import evaluate_hawkins as ev
         ref = np.zeros((5, 8))

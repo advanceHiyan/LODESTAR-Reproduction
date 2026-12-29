@@ -72,7 +72,9 @@ def diagnostics(path, poses):
                                         for r in fixed))
 
 
-def score(ref, files):
+def score(ref, files, external=()):
+    """External TUM tracks lack the in-process diagnostics of this implementation."""
+    files = [*files, *external]
     estimates = {p.stem: np.loadtxt(p) for p in files}
     if not estimates or len(estimates) != len(files):
         raise ValueError("Use distinct run names")
@@ -91,8 +93,10 @@ def score(ref, files):
         if len(shared) != len(common):
             raise ValueError("Inconsistent common matches")
         _, _, wider = align(ref, poses, max_diff=.05)
+        stats = (dict(poses=len(poses)) if path in external
+                 else diagnostics(path.with_suffix(".csv"), poses))
         results.append(dict(
-            run=name, **diagnostics(path.with_suffix(".csv"), poses),
+            run=name, **stats,
             reference=len(ref), matched=len(err),
             max_dt_ms=1000*np.max(np.abs(gt.timestamps-odom.timestamps)),
             first_match_s=gt.timestamps[0]-ref[0, 0], last_match_s=gt.timestamps[-1]-ref[0, 0],
@@ -108,13 +112,15 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("ground_truth", type=Path, help="official ZIP/CSV or TUM text")
     p.add_argument("trajectories", type=Path, nargs="+", help="TUM files, each with a sibling CSV")
+    p.add_argument("--external", type=Path, action="append", default=[],
+                   help="additional external TUM track without internal CSV, repeat per file")
     p.add_argument("--out", type=Path, required=True, help="new output CSV")
     p.add_argument("--plot", type=Path, help="optional comparison image for baseline and lodestar")
     args = p.parse_args()
     if args.out.exists() or (args.plot and args.plot.exists()):
         p.error("Choose unused output paths")
     ref = load_reference(args.ground_truth)
-    results, aligned = score(ref, args.trajectories)
+    results, aligned = score(ref, args.trajectories, args.external)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with args.out.open("x", encoding="utf-8", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=results[0].keys(), lineterminator="\n")

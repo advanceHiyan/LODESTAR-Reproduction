@@ -54,8 +54,19 @@ Report Filter::update(double time, const Matcher& match, bool collect_points) {
     Matrix post;
     // Always linearize the SAME predicted covariance, never consume a scan
     // multiple times just because the iterated update needed more steps.
-    for (int k=0; k<opt_.iterations; ++k) {
-        current = match(iter.front());
+    // IKFoM update_iterated_dyn_share_modified starts at -1. Reuse valid
+    // neighbors until convergence, then verify the step with a fresh match.
+    int convergences=0;
+    bool rematch=true;
+    for (int k=-1; k<opt_.iterations; ++k) {
+        if (rematch) {
+            current = match(iter.front());
+        } else {
+            // The map is unchanged inside this update. Fitting the same
+            // five neighbors gives the same plane, but the gate can change.
+            current.erase(std::remove_if(current.begin(),current.end(),
+                [&](const Plane& m){return !m.accepts(iter.front());}),current.end());
+        }
         if (current.empty()) return out; // transactional rollback, IMU only
         // (8) is evaluated at each nominal pose. In (7) the local increments
         // are relative, while our stored poses, covariance and steps are
@@ -68,9 +79,12 @@ Report Filter::update(double time, const Matcher& match, bool collect_points) {
         const Matrix T = transport(d,n);
         auto step = detail::schmidt(T*P_*T.transpose(),T*d,eq,6*out.fixed);
         applyStep(now,iter,active_,step.delta);
-        out.iterations = k+1;
+        out.iterations = k+2;
         out.step_norm = step.delta.cwiseAbs().maxCoeff();
-        if (out.step_norm<opt_.tolerance || k+1==opt_.iterations) {
+        rematch = out.step_norm<=opt_.tolerance;
+        if (rematch) ++convergences;
+        if (!convergences && k==opt_.iterations-2) rematch=true;
+        if (convergences>1 || k+1==opt_.iterations) {
             const Matrix reset = transport(step.delta,n);
             post = reset*step.covariance*reset.transpose();
             break;
@@ -89,11 +103,8 @@ Report Filter::update(double time, const Matcher& match, bool collect_points) {
         const auto& indices = out.selection.keep[i];
         if (i>0) (i<=active_ ? out.active_used : out.fixed_used) += static_cast<int>(indices.size());
         auto& cloud = i==0 ? out.current_points : (i<=active_ ? out.active_points : out.fixed_points);
-        for (int j : indices) {
-            const Plane& m = (*data[i])[j];
-            if (i==0) out.map_indices.push_back(m.index);
-            if (collect_points) cloud.push_back(iter[i].transform(m.d));
-        }
+        if (collect_points)
+            for (int j : indices) cloud.push_back(iter[i].transform((*data[i])[j].d));
     }
     // Cache pre-pruning correspondences and their original planes. Matching
     // them again after map insertion would let scans match themselves.

@@ -35,8 +35,8 @@ def main():
     navy, blue, green, amber = "#132e46", "#3764ad", "#008579", "#ce7616"
     fig, ax = plt.subplots(3,1,figsize=(11,7.4),sharex=True,gridspec_kw={"height_ratios":[1.2,.85,1.25]})
     fig.subplots_adjust(left=.09,right=.965,top=.806,bottom=.105,hspace=.35)
-    fig.text(.047,.927,label("弱方向补点降低了条件数，纵向位置误差仍在累积",
-                             "Better conditioning coexists with increasing position error"),
+    fig.text(.047,.927,label("合成长廊中，补点降低了条件数，定位误差仍高于单帧",
+                             "Better conditioning, higher position error than single frame"),
              weight="bold",fontsize=19,color=navy)
     fig.text(.049,.871,label("合成运动测试  /  100 帧   ·   3 至 7 秒缺少端墙   ·   6.1 秒整帧无回波   ·   灰色区域标出退化区间",
                              "Synthetic rig  /  100 scans    •    Missing end walls from 3 to 7 s (shaded)    •    No returns at 6.1 s"),
@@ -69,7 +69,7 @@ def main():
         ax[2].plot(t,err,lw=2.1,color=color,label="%s   RMSE %.2f mm"%(name,np.sqrt(np.mean(err**2))))
     ax[2].set_ylabel(label("位置误差 (mm)","Position error (mm)"))
     ax[2].set_xlabel(label("时间 (s)","Time (s)"),labelpad=9)
-    ax[2].set_ylim(0,40)
+    ax[2].set_ylim(bottom=0)
     ax[2].set_xticks(range(11))
     ax[2].legend(frameon=False,loc="upper left",fontsize=10)
     args.output.parent.mkdir(exist_ok=True, parents=True)

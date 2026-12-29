@@ -2,6 +2,7 @@
 
 #include <Eigen/Core>
 #include <Eigen/Geometry>
+#include <cmath>
 #include <cstdint>
 #include <functional>
 #include <limits>
@@ -39,6 +40,10 @@ struct Plane {
     Vec normal;        // unit normal in global frame
     double b;          // -normal.dot(q)
     int index = -1;    // index in the downsampled current scan
+    double max_distance = inf; // identical range gate when reusing the five neighbors
+    bool accepts(const Pose& pose) const {
+        return std::abs(normal.dot(pose.transform(d))+b)<max_distance;
+    }
 };
 using Planes = std::vector<Plane>;
 struct Frame {
@@ -79,7 +84,6 @@ struct Report {
     int matched = 0, current_used = 0, active_used = 0, fixed_used = 0;
     double tail_chi = inf, step_norm = 0;
     Selection selection;
-    std::vector<int> map_indices;
     std::vector<Vec> current_points, active_points, fixed_points;
 };
 

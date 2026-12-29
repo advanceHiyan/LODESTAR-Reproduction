@@ -150,7 +150,8 @@ def main():
                         np.degrees(np.sqrt(np.mean(angles**2))), used])
         print("%s  position RMSE %.6f m, max %.6f m, orientation RMSE %.4f deg, compensated %d" %
               (mode, np.sqrt(np.mean(errors**2)), errors.max(), np.degrees(np.sqrt(np.mean(angles**2))), used))
-        if (len(rows)!=N or len(result)!=N-1 or not np.isfinite(result).all() or
+        if (len(rows)!=N or len(result)!=N-2 or not np.isfinite(result).all() or
+                [r["stage"] for r in rows[:3]]!=["time_origin","initialized","seed"] or
                 rows[60]["stage"]!="imu_only" or rows[61]["stage"]!="updated" or
                 (mode in ("baseline", "lodestar") and errors.max()>.15) or
                 (mode=="lodestar" and not used)):

@@ -119,7 +119,13 @@ bool Odometry::next(Output& out) {
     out=Output{};
     out.time=scan.end;
     out.raw=static_cast<int>(scan.points.size());
-    if (!initialized_) {
+    if (first_scan_) {
+        // FAST-LIO2 sync_packages consumes the first group, then the main
+        // loop sets its time origin and continues before ImuProcess::Process.
+        while (!imu_.empty() && imu_.front().time<=scan.end) imu_.pop_front();
+        first_scan_=false;
+        out.stage="time_origin";
+    } else if (!initialized_) {
         out.stage=initialize(scan.end) ? "initialized" : "initializing";
     } else if (scan.end<=end_) {
         out.stage="stale";
@@ -139,7 +145,7 @@ bool Odometry::next(Output& out) {
                 return map_.match(pose,down);
             },cfg_.effective);
             out.stage=out.report.updated ? "updated" : "imu_only";
-            if (out.report.updated) map_.insert(filter_.state(),down,out.report);
+            if (out.report.updated) map_.insert(filter_.state(),down);
         }
         if (cfg_.publish) {
             if (cfg_.dense) {

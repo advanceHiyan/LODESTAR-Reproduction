@@ -33,7 +33,7 @@ public:
     void segment(const Vec& position);
     void build(const Pose& pose, const Cloud& scan);
     Planes match(const Pose& pose, const Cloud& scan);
-    void insert(const Pose& pose, const Cloud& scan, const Report& report);
+    void insert(const Pose& pose, const Cloud& scan);
     std::vector<Vec> points();
 private:
     struct Impl;
@@ -68,7 +68,7 @@ private:
     std::deque<Scan> scans_;
     double end_ = -inf, last_scan_ = -inf;
     double scale_ = 1;
-    bool initialized_ = false;
+    bool first_scan_ = true, initialized_ = false;
 };
 
 class Log {
