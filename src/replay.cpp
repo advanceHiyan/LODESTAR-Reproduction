@@ -26,7 +26,12 @@ int main(int argc,char** argv) {
         for (int j=0; j<3; ++j) std::cin>>c.extrinsic.p[j];
         for (int i=0; i<3; ++i)
             for (int j=0; j<3; ++j) std::cin>>c.extrinsic.R(i,j);
-        if (!std::cin || version!="LOD1" || std::cin.get()!='\n')
+        if (version=="LOD2") {
+            std::string history;
+            std::cin>>history>>o.phase>>o.audit_history;
+            o.history=parseHistory(history);
+        }
+        if (!std::cin || (version!="LOD1" && version!="LOD2") || std::cin.get()!='\n')
             throw std::runtime_error("Bad replay configuration");
         o.mode=parseMode(mode);
         o.metric=parseMetric(metric);

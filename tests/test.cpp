@@ -86,7 +86,9 @@ void jacobians() {
         A.block<1,3>(i,offset(i)+3)=m.normal.transpose();
     }
     close(H*D,A,1e-11,"Eq.9 and covariance use different error coordinates");
-    const auto eq=detail::accumulate(poses,data,selections,.002);
+    Options opt;
+    opt.variance=.002;
+    const auto eq=detail::accumulate(poses,data,selections,opt);
     close(eq.info,A.transpose()*A/.002,1e-8,"compressed information");
     close(eq.grad,A.transpose()*z/.002,1e-8,"compressed gradient");
 
@@ -113,6 +115,12 @@ void jacobians() {
     const auto step=detail::schmidt(P,e,eq,12);
     close(step.delta,-K*z-M*e,1e-10,"gain mapped to wrong chart");
     close(step.covariance,M*P*M.transpose()+K*C*K.transpose(),1e-10,"clone posterior");
+    // Setting the last LINK gain rows to zero would freeze a difference,
+    // not the fixed pose. The predecessor could still move the fixed pose.
+    Matrix link_gain=D*S.ldlt().solve(H*D*P).transpose();
+    link_gain.bottomRows(12).setZero();
+    const Matrix wrong=D.triangularView<Eigen::UnitLower>().solve(link_gain);
+    check(wrong.bottomRows(12).norm()>1e-5,"failed to expose link projection error");
     std::cout<<"PASS eq.7-9 finite differences max="<<err
              <<", link to absolute, shared translation, dense Schmidt\n";
 }
@@ -138,6 +146,13 @@ void schmidtReference() {
         Matrix ref=A*P*A.transpose()+K*C*K.transpose();
         close(out.delta,-K*z-A*d,1e-10,"Schmidt gain mismatch");
         close(out.covariance,ref,1e-10,"Joseph mismatch");
+        // Independently check the two nontrivial blocks of Eq. (11)
+        // without expanding the Joseph expression in production code.
+        const Matrix Ku=K.topRows(30);
+        close(out.covariance.topLeftCorner(30,30),
+              P.topLeftCorner(30,30)-Ku*S*Ku.transpose(),1e-10,"Puu block");
+        close(out.covariance.topRightCorner(30,12),
+              P.topRightCorner(30,12)-Ku*H*P.rightCols(12),1e-10,"Puf block");
         check(out.delta.tail(12).isZero(0),"fixed mean changed");
         check(out.covariance.bottomRightCorner(12,12)==P.bottomRightCorner(12,12),"Pff changed");
         check((out.covariance.topRightCorner(30,12)-P.topRightCorner(30,12)).norm()>1e-3,
@@ -145,6 +160,132 @@ void schmidtReference() {
         psd(out.covariance);
         std::cout<<"PASS eq.4,5,10,11 dense Joseph rank="<<rank<<" error="<<(ref-out.covariance).norm()<<'\n';
     }
+}
+
+void historyInformation() {
+    // One x observation, followed by independent y observations with the
+    // same scan-local index. No process noise or motion between updates.
+    // The x covariance is a scalar Gaussian oracle for repeated evidence.
+    for (auto policy : {HistoryPolicy::Repeat,HistoryPolicy::Once,HistoryPolicy::Tempered}) {
+        Options o;
+        o.mode=Mode::Sliding;
+        o.active=2; o.fixed=0;
+        o.history=policy;
+        o.audit_history=true;
+        Filter f(o);
+        for (int i=0;i<3;++i) {
+            auto r=f.update(i,[&](const Pose&){return i?axes(0,1,0):axes(1,0,0);});
+            check(r.updated && r.iterations==2,"perfect linear observation");
+            const double mass=policy==HistoryPolicy::Once ? 1. :
+                (policy==HistoryPolicy::Repeat ? i+1. : (i+1.)/(i+2.));
+            check(std::abs(f.covariance()(3,3)-o.variance/(o.variance+mass))<1e-10,
+                  "incorrect scalar precision after reuse");
+            check(r.max_uses==std::uint64_t(policy==HistoryPolicy::Once?1:i+1),
+                  "counted IEKF iteration, not posterior");
+            check(r.current_used==1,"new scan shared an earlier scan's ID");
+            check(r.active_delta_m==0 && r.fixed_delta_m==0,"perfect fit moved");
+            if (i==0) {
+                const auto before=f.covariance();
+                int calls=0;
+                const auto bad=f.update(.5,[&](const Pose&){
+                    return ++calls==1 ? axes(0,1,0) : Planes{};
+                });
+                check(!bad.updated && f.covariance()==before &&
+                      f.history()[0].data[0].uses==1,"failed iteration spent information");
+            }
+        }
+        psd(f.covariance());
+    }
+    Options opt;
+    opt.history=HistoryPolicy::Tempered;
+    Plane m=axes(1,0,0)[0];
+    double total=0.;
+    for (int i=0;i<10000;++i) {
+        total+=detail::informationWeight(m,opt);
+        ++m.uses;
+    }
+    check(std::abs(total-10000./10001.)<1e-12 && total<1.,"unbounded anchor weight");
+    // A cached plane's scale must multiply geometry, information AND gradient.
+    m.uses=2;
+    m.b=-1.;
+    Planes p={m};
+    detail::Data d{&p};
+    std::vector<Pose> poses(1);
+    auto chosen=detail::select(poses,d,0,opt);
+    auto eq=detail::accumulate(poses,d,chosen,opt);
+    check(std::abs(chosen.final.p[0]*chosen.final.p[0]-1./12.)<1e-12 &&
+          std::abs(eq.info(3,3)*opt.variance-1./12.)<1e-12 &&
+          std::abs(eq.grad[3]*opt.variance-1./12.)<1e-12,"inconsistent weighting");
+    std::cout<<"PASS observation identity, rollback, scalar information and bounded weight\n";
+}
+
+void fixedCoupling() {
+    // One scalar observation of a fixed position. H9 in link coordinates
+    // has two ones. After D the only explicit column is the anchor.
+    const int u=3, f=imu_dim+3, n=imu_dim+6;
+    Options opt;
+    opt.variance=.25;
+    Planes empty, fixed=axes(1,0,0);
+    fixed[0].b=-1.; // residual = 1
+    detail::Data data{&empty,&fixed};
+    std::vector<Pose> poses(2);
+    Selection sel;
+    sel.keep={{},{0}};
+    const auto eq=detail::accumulate(poses,data,sel,opt);
+    check(eq.grad[u]==0 && eq.grad[f]==4,"wrong fixed-only gradient");
+    const Vector zero=Vector::Zero(n);
+    Matrix P=Matrix::Identity(n,n);
+    const auto independent=detail::schmidt(P,zero,eq,6);
+    close(independent.covariance,P,1e-13,"uncorrelated anchor changed prior");
+    check(independent.delta.isZero(1e-14),"uncorrelated anchor moved current pose");
+    P(u,f)=P(f,u)=.6;
+    for (int i=0;i<8;++i) {
+        const auto r=detail::schmidt(P,zero,eq,6);
+        const double cross=P(u,f), S=P(f,f)+opt.variance;
+        check(std::abs(r.delta[u]+cross/S)<1e-13 && r.delta[f]==0,
+              "scalar Schmidt correction");
+        check(std::abs(r.covariance(u,u)-(P(u,u)-cross*cross/S))<1e-13 &&
+              std::abs(r.covariance(u,f)-cross*opt.variance/S)<1e-13 &&
+              r.covariance(f,f)==P(f,f),"scalar Schmidt blocks");
+        P=r.covariance;
+    }
+    check(std::abs(P(u,f)-.6*std::pow(.2,8))<1e-13,"anchor cross-covariance decay");
+    std::cout<<"PASS Eq.9-11 independent anchor, correlated gain and cross-covariance decay\n";
+}
+
+void anchorLedger() {
+    for (auto policy : {HistoryPolicy::Disjoint,HistoryPolicy::Tempered}) {
+        Options o;
+        o.active=1; o.fixed=1; o.history=policy;
+        o.audit_history=true;
+        Filter f(o);
+        int fixed_points=0;
+        for (int i=0;i<9;++i) {
+            f.predict(.1,Vec::Zero(),Vec(0,0,9.81));
+            auto r=f.update(i,[&](const Pose&){return i?axes(0,9,9):axes(18,18,18);});
+            check(r.updated && r.fixed_trace_drop>=-1e-12,"invalid contribution probe");
+            if (i>=2) {
+                check(f.history().back().time==0,"partial slide replaced anchor");
+                if (policy==HistoryPolicy::Disjoint) {
+                    check(!r.active_reused && !r.fixed_reused && r.max_uses==1,"reuse in disjoint mode");
+                    for (const auto& m:f.history().back().data)
+                        check(m.uses<=1,"promotion reset admission count");
+                    if (i==2) check(r.fixed_used>0 && r.fixed_weight==r.fixed_used,"missing held-out rows");
+                    // Six eligible x rows, taken in successive short prefixes.
+                    fixed_points+=r.fixed_used;
+                    check(fixed_points<=6,"exhausted held-out rows reused");
+                } else {
+                    check(r.fixed_reused==r.fixed_used && r.fixed_used>0,"anchor lost reuse ledger");
+                    check(r.max_uses==std::uint64_t(i+1),"partial slide reset weight");
+                }
+            }
+        }
+        if (policy==HistoryPolicy::Disjoint)
+            check(fixed_points==6,"incorrect number of reserved rows");
+        f.initialize(State{});
+        check(f.history().empty(),"old observation survived reset");
+    }
+    std::cout<<"PASS disjoint groups, promotion and retained anchor history\n";
 }
 
 void selection() {
@@ -391,6 +532,9 @@ int main() {
     try {
         jacobians();
         schmidtReference();
+        historyInformation();
+        fixedCoupling();
+        anchorLedger();
         selection();
         sliding();
         modes();

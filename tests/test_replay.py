@@ -1,5 +1,6 @@
 """Run with python -B -m unittest discover -s tests from the repository root."""
 import importlib.util
+import argparse
 from pathlib import Path
 import struct
 import sys
@@ -8,10 +9,51 @@ import unittest
 import zipfile
 
 import numpy as np
+import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import replay
 import vlp16
+
+
+class HistoryTest(unittest.TestCase):
+    def test_wire_compatibility(self):
+        config = Path(__file__).resolve().parents[1]/"config/subt_longcorridor.yaml"
+        cfg = yaml.safe_load(config.read_text(encoding="utf-8"))["lodestar"]
+        args = argparse.Namespace(mode="lodestar", metric="position", normalize_rotation=False,
+                                  active=2, fixed=2, cdn_thres=1.5, contrib_thres=.8191)
+        parser = argparse.ArgumentParser()
+        replay.history_arguments(parser)
+        old = replay.settings(cfg, args)
+        self.assertTrue(old.startswith(b"LOD1 "))
+        parser.parse_args([], namespace=args)
+        self.assertEqual(old, replay.settings(cfg, args))
+        parser.parse_args(["--history-policy", "disjoint", "--phase", "3", "--audit-history"],
+                          namespace=args)
+        self.assertEqual(b"LOD2"+old[4:-1]+b" disjoint 3 1\n", replay.settings(cfg, args))
+
+    @unittest.skipUnless(importlib.util.find_spec("evo"), "requires evo")
+    def test_history_audit(self):
+        import audit_history as audit
+        self.assertEqual(len(audit.cases()), 23)
+        self.assertEqual(len(audit.cases(True)), 15)
+        with tempfile.TemporaryDirectory() as directory:
+            f = Path(directory)/"ledger.csv"
+            f.write_text("stage,active_used,fixed_used,current_used,active_reused,fixed_reused,"
+                         "max_uses,oldest_s,current_weight,active_weight,fixed_weight,"
+                         "position_trace,active_delta_m,fixed_delta_m,fixed_trace_drop,chi_pruned,chi_final\n"
+                         "updated,0,0,1,0,0,1,0,0.5,0,0,1,0,0,0,1,1\n"
+                         "updated,0,1,1,0,1,2,10,0.5,0,0.1666667,1,0,0.02,0.4,3,2\n")
+            d = audit.diagnostics(f)
+            row = audit.summarize({"run": "sample"}, d, ["--history-policy", "tempered"])
+            self.assertEqual(row["distinct_rows"], 2)
+            self.assertAlmostEqual(row["fixed_median_m"], .02)
+            self.assertEqual(list(audit.age_groups("sample", d))[0]["oldest_from_s"], 10)
+            with self.assertRaises(ValueError):
+                audit.summarize({"run": "sample"}, d, ["--history-policy", "once"])
+            d["fixed_weight"][1] = 1.5
+            with self.assertRaises(ValueError):
+                audit.summarize({"run": "sample"}, d, ["--history-policy", "tempered"])
 
 
 def header(ns, frame=b"velodyne"):

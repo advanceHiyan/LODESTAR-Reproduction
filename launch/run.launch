@@ -2,6 +2,9 @@
   <arg name="config_file" default="subt_longcorridor"/>
   <arg name="rviz" default="false"/>
   <arg name="mode" default="lodestar"/>
+  <arg name="history_policy" default="repeat"/>
+  <arg name="phase" default="0"/>
+  <arg name="audit_history" default="false"/>
   <arg name="active" default="2"/>
   <arg name="fixed" default="2"/>
   <arg name="cdn_thres" default="1.5"/>
@@ -13,6 +16,9 @@
   <rosparam command="load" file="$(find lodestar)/config/$(arg config_file).yaml"/>
   <group ns="lodestar">
     <param name="mode" type="str" value="$(arg mode)"/>
+    <param name="history_policy" type="str" value="$(arg history_policy)"/>
+    <param name="phase" type="int" value="$(arg phase)"/>
+    <param name="audit_history" type="bool" value="$(arg audit_history)"/>
     <param name="active" type="int" value="$(arg active)"/>
     <param name="fixed" type="int" value="$(arg fixed)"/>
     <param name="log_name" type="str" value="$(arg log_file_name)"/>

@@ -74,23 +74,43 @@ Report Filter::update(double time, const Matcher& match, bool collect_points) {
         out.selection = detail::select(iter,data,active_,opt_);
         if (std::all_of(out.selection.keep.begin(),out.selection.keep.end(),
                         [](const auto& v){return v.empty();})) return out;
-        auto eq = detail::accumulate(iter,data,out.selection,opt_.variance);
+        auto eq = detail::accumulate(iter,data,out.selection,opt_);
         const Vector d = difference(prior,iter,x_,now);
         const Matrix T = transport(d,n);
-        auto step = detail::schmidt(T*P_*T.transpose(),T*d,eq,6*out.fixed);
-        applyStep(now,iter,active_,step.delta);
+        const Matrix prior_cov=T*P_*T.transpose();
+        const Vector error=T*d;
+        auto step = detail::schmidt(prior_cov,error,eq,6*out.fixed);
         out.iterations = k+2;
         out.step_norm = step.delta.cwiseAbs().maxCoeff();
         rematch = out.step_norm<=opt_.tolerance;
         if (rematch) ++convergences;
         if (!convergences && k==opt_.iterations-2) rematch=true;
-        if (convergences>1 || k+1==opt_.iterations) {
+        const bool commit=convergences>1 || k+1==opt_.iterations;
+        if (commit && opt_.audit_history) {
+            // Omit rows at the SAME final iterate. Do not rerun matching,
+            // change the prior, reselect rows or feed the probes back.
+            auto subset=out.selection;
+            auto solve=[&]() {
+                return detail::schmidt(prior_cov,error,
+                    detail::accumulate(iter,data,subset,opt_),6*out.fixed);
+            };
+            for (int i=active_+1; i<n; ++i) subset.keep[i].clear();
+            const auto live=solve();
+            for (int i=1; i<=active_; ++i) subset.keep[i].clear();
+            const auto single=solve();
+            out.active_delta_m=(live.delta-single.delta).segment<3>(3).norm();
+            out.fixed_delta_m=(step.delta-live.delta).segment<3>(3).norm();
+            out.fixed_trace_drop=(live.covariance-step.covariance).block<3,3>(3,3).trace();
+        }
+        applyStep(now,iter,active_,step.delta);
+        if (commit) {
             const Matrix reset = transport(step.delta,n);
             post = reset*step.covariance*reset.transpose();
             break;
         }
     }
     P_ = .5*(post+post.transpose());
+    out.position_trace = P_.block<3,3>(3,3).trace();
     x_ = now;
     for (int i=0; i<active_; ++i) {
         history_[i].pose = iter[i+1];
@@ -103,8 +123,20 @@ Report Filter::update(double time, const Matcher& match, bool collect_points) {
         const auto& indices = out.selection.keep[i];
         if (i>0) (i<=active_ ? out.active_used : out.fixed_used) += static_cast<int>(indices.size());
         auto& cloud = i==0 ? out.current_points : (i<=active_ ? out.active_points : out.fixed_points);
-        if (collect_points)
-            for (int j : indices) cloud.push_back(iter[i].transform((*data[i])[j].d));
+        if (i && !indices.empty())
+            out.oldest_s=std::max(out.oldest_s,time-history_[i-1].time);
+        auto& planes = i ? history_[i-1].data : current;
+        double& mass = i==0 ? out.current_weight :
+                       (i<=active_ ? out.active_weight : out.fixed_weight);
+        for (int j : indices) {
+            // Counters move with the cached correspondence through promotion
+            // and partial sliding. A failed update never reaches this point.
+            auto& m=planes[j];
+            if (i && m.uses) ++(i<=active_ ? out.active_reused : out.fixed_reused);
+            mass+=detail::informationWeight(m,opt_);
+            out.max_uses=std::max(out.max_uses,++m.uses);
+            if (collect_points) cloud.push_back(iter[i].transform(m.d));
+        }
     }
     // Cache pre-pruning correspondences and their original planes. Matching
     // them again after map insertion would let scans match themselves.

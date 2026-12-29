@@ -169,7 +169,9 @@ Log::Log(const std::string& prefix) {
     trajectory_<<std::fixed<<std::setprecision(9);
     stats_<<"time,stage,raw,down,matched,current_used,active_used,fixed_used,candidates,"
             "chi_current,chi_pruned,chi_final,chi_tail,active,fixed,promote,discard,iterations,"
-            "step_inf,map_size,ms,sigma_p1,sigma_p2,sigma_p3,sigma_r1,sigma_r2,sigma_r3\n";
+            "step_inf,map_size,ms,sigma_p1,sigma_p2,sigma_p3,sigma_r1,sigma_r2,sigma_r3,"
+            "active_reused,fixed_reused,max_uses,oldest_s,current_weight,active_weight,"
+            "fixed_weight,position_trace,active_delta_m,fixed_delta_m,fixed_trace_drop\n";
 }
 void Log::write(const Output& out) {
     if (!trajectory_.is_open()) return;
@@ -187,7 +189,11 @@ void Log::write(const Output& out) {
           <<','<<r.step_norm<<','<<out.map_size<<','<<out.ms;
     for (int k=0; k<3; ++k) stats_<<','<<s.final.p[k];
     for (int k=0; k<3; ++k) stats_<<','<<s.final.r[k];
-    stats_<<'\n';
+    stats_<<','<<r.active_reused<<','<<r.fixed_reused<<','<<r.max_uses<<','<<r.oldest_s
+          <<std::scientific<<std::setprecision(12)
+          <<','<<r.current_weight<<','<<r.active_weight<<','<<r.fixed_weight
+          <<','<<r.position_trace<<','<<r.active_delta_m<<','<<r.fixed_delta_m
+          <<','<<r.fixed_trace_drop<<'\n';
     trajectory_.flush();
     stats_.flush();
     if (!trajectory_ || !stats_) throw std::runtime_error("Error writing trajectory or diagnostics");

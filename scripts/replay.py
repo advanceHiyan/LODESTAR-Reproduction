@@ -175,6 +175,13 @@ def wait_still(source):
         raise ValueError("No quiet 0.5 s IMU window found, cannot initialize with --wait-still")
 
 
+def history_arguments(parser):
+    parser.add_argument("--history-policy", choices=["repeat", "once", "disjoint", "tempered"],
+                        default="repeat", help="cached observation handling (repeat reproduces the prior implementation)")
+    parser.add_argument("--phase", type=int, default=0, help="disjoint group offset for sensitivity tests")
+    parser.add_argument("--audit-history", action="store_true", help="compare nested row sets at the last linearization")
+
+
 def settings(c, args):
     p, m, l = c["preprocess"], c["mapping"], c["lio"]
     if c["basic"]["extrinsic_cali"]:
@@ -188,6 +195,12 @@ def settings(c, args):
            p["point_filter_num"], p["timestamp_unit"], p["imu_init_num"], p["scan_rate"],
            p["blind_dist"], p["voxel_resol"], m["map_box_length"], m["lidar_range"],
            *l["extrinsic_T"], *l["extrinsic_R"]]
+    history = getattr(args, "history_policy", "repeat")
+    phase = getattr(args, "phase", 0)
+    audit = getattr(args, "audit_history", False)
+    if history != "repeat" or phase or audit:
+        opt[0] = "LOD2"
+        opt.extend([history, phase, int(audit)])
     return (" ".join(map(str, opt)) + "\n").encode("ascii")
 
 
@@ -201,6 +214,7 @@ def main():
                         choices="baseline vanilla_sw vanilla_schmidt da_askf da_de lodestar".split())
     parser.add_argument("--metric", choices=["position", "worst_block", "joint"], default="position")
     parser.add_argument("--normalize-rotation", action="store_true")
+    history_arguments(parser)
     parser.add_argument("--active", type=int, default=2)
     parser.add_argument("--fixed", type=int, default=2)
     parser.add_argument("--cdn-thres", type=float, default=1.5)

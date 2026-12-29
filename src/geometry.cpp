@@ -45,4 +45,11 @@ Metric parseMetric(const std::string& s) {
     if (s=="joint") return Metric::Joint;
     throw std::invalid_argument("unknown condition metric " + s);
 }
+HistoryPolicy parseHistory(const std::string& s) {
+    if (s=="repeat") return HistoryPolicy::Repeat;
+    if (s=="once") return HistoryPolicy::Once;
+    if (s=="disjoint") return HistoryPolicy::Disjoint;
+    if (s=="tempered") return HistoryPolicy::Tempered;
+    throw std::invalid_argument("unknown history policy " + s);
+}
 } // namespace lodestar

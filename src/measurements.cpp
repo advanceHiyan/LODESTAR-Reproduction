@@ -96,6 +96,27 @@ Eigen::RowVectorXd row(const std::vector<Pose>& poses, int i, const Plane& m) {
     return geometry(poses,i,m).transpose()*lift(poses,i);
 }
 
+double informationWeight(const Plane& m, const Options& opt) {
+    if (opt.history!=HistoryPolicy::Tempered || (!opt.active && !opt.fixed))
+        return 1.;
+    // With an unbounded anchor lifetime the nth admission (n = 1,2,...)
+    // spends 1/n - 1/(n+1). Total precision after N uses is N/(N+1).
+    // This is likelihood tempering, not an exact correlated-noise filter.
+    const double n=1.+static_cast<double>(m.uses);
+    return 1./(n*(n+1.));
+}
+
+static bool available(const Plane& m, int i, int active, int j, const Options& opt) {
+    if (opt.history==HistoryPolicy::Once) return !m.uses;
+    if (opt.history!=HistoryPolicy::Disjoint) return true;
+    // The map matcher supplies a stable scan-local voxel index. Hand-built
+    // observations without indices fall back to the cached row number.
+    const auto index=static_cast<std::uint64_t>(m.index<0 ? j : m.index);
+    const auto group=(index+opt.phase)%(1u+opt.active+opt.fixed);
+    return !m.uses && (i<=active ? group==static_cast<unsigned>(i)
+                                : group>static_cast<unsigned>(opt.active));
+}
+
 Selection select(const std::vector<Pose>& poses, const Data& data, int active, const Options& opt) {
     Selection out;
     const int n = static_cast<int>(poses.size());
@@ -118,9 +139,11 @@ Selection select(const std::vector<Pose>& poses, const Data& data, int active, c
         if (exploit && i>active) continue;
         // (15) Prune in each scan's own principal directions.
         for (int j=0; j<static_cast<int>(rows.size()); ++j) {
+            const auto& m=(*data[i])[j];
+            if (!available(m,i,active,j,opt)) continue;
             const auto& h = rows[j];
             if (exploit && score(h,s,false,opt.normalize_rotation)<=opt.contribution) continue;
-            sum.noalias() += h*h.transpose();
+            sum.noalias() += informationWeight(m,opt)*(h*h.transpose());
             out.keep[i].push_back(j);
         }
     }
@@ -133,6 +156,7 @@ Selection select(const std::vector<Pose>& poses, const Data& data, int active, c
     std::vector<Candidate> candidates;
     for (int i=active+1; i<n; ++i) {
         for (int j=0; j<static_cast<int>(data[i]->size()); ++j) {
+            if (!available((*data[i])[j],i,active,j,opt)) continue;
             const Six h = geometry(poses,i,(*data[i])[j]);
             const double c = score(h,out.pruned,true,opt.normalize_rotation);
             if (c>opt.contribution) candidates.push_back({c,i,j});
@@ -144,7 +168,7 @@ Selection select(const std::vector<Pose>& poses, const Data& data, int active, c
     for (auto c : candidates) {
         const Six h = geometry(poses,c.frame,(*data[c.frame])[c.index]);
         out.keep[c.frame].push_back(c.index);
-        sum.noalias() += h*h.transpose();
+        sum.noalias() += informationWeight((*data[c.frame])[c.index],opt)*(h*h.transpose());
         out.final = spectrum(sum,opt.metric);
         if (out.final.chi<opt.threshold) break;
     }
@@ -152,7 +176,7 @@ Selection select(const std::vector<Pose>& poses, const Data& data, int active, c
 }
 
 NormalEquations accumulate(const std::vector<Pose>& poses, const Data& data,
-                           const Selection& selected, double variance) {
+                           const Selection& selected, const Options& opt) {
     // Use H_9 D with the absolute covariance, equivalently H_9 with D P D^T
     // and the gain mapped back BEFORE freezing absolute Schmidt rows.
     // Factoring the 6-column geometry avoids a point-count sized matrix.
@@ -167,15 +191,16 @@ NormalEquations accumulate(const std::vector<Pose>& poses, const Data& data,
             const auto& m = (*data[i])[j];
             const Six h = geometry(poses,i,m);
             const double z = m.normal.dot(poses[i].transform(m.d)) + m.b;
-            g.noalias() += h*h.transpose();
-            v += z*h;
+            const double w = informationWeight(m,opt);
+            g.noalias() += w*(h*h.transpose());
+            v += (w*z)*h;
         }
         const Matrix L = lift(poses,i)*D;
         eq.info.noalias() += L.transpose()*g*L;
         eq.grad.noalias() += L.transpose()*v;
     }
-    eq.info /= variance;
-    eq.grad /= variance;
+    eq.info /= opt.variance;
+    eq.grad /= opt.variance;
     return eq;
 }
 } // namespace lodestar::detail

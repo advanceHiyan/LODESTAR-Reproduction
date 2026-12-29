@@ -41,6 +41,9 @@ struct Plane {
     double b;          // -normal.dot(q)
     int index = -1;    // index in the downsampled current scan
     double max_distance = inf; // identical range gate when reusing the five neighbors
+    // A row belongs to one source scan, even after its frame changes slots.
+    // Only a committed update spends information, never an IEKF iteration.
+    std::uint64_t uses = 0;
     bool accepts(const Pose& pose) const {
         return std::abs(normal.dot(pose.transform(d))+b)<max_distance;
     }
@@ -55,6 +58,7 @@ struct Frame {
 
 enum class Mode { Full, Single, Sliding, Schmidt, Adaptive, Prune };
 enum class Metric { Position, WorstBlock, Joint };
+enum class HistoryPolicy { Repeat, Once, Disjoint, Tempered };
 struct Options {
     int active = 2, fixed = 2, iterations = 3;
     double threshold = 1.5, contribution = .8191, variance = .001;
@@ -63,9 +67,13 @@ struct Options {
     Metric metric = Metric::Position;
     bool normalize_rotation = false;
     Noise noise;
+    HistoryPolicy history = HistoryPolicy::Repeat;
+    int phase = 0;
+    bool audit_history = false;
 };
 Mode parseMode(const std::string& name);
 Metric parseMetric(const std::string& name);
+HistoryPolicy parseHistory(const std::string& name);
 
 struct Spectrum {
     Vec p = Vec::Zero(), r = Vec::Zero();  // descending singular values
@@ -85,6 +93,12 @@ struct Report {
     double tail_chi = inf, step_norm = 0;
     Selection selection;
     std::vector<Vec> current_points, active_points, fixed_points;
+    int active_reused = 0, fixed_reused = 0;
+    std::uint64_t max_uses = 0;
+    double oldest_s = 0, current_weight = 0, active_weight = 0, fixed_weight = 0;
+    double position_trace = 0;
+    // Same prior, last linearization, nested subsets. Negative means disabled.
+    double active_delta_m = -1, fixed_delta_m = -1, fixed_trace_drop = -1;
 };
 
 struct NormalEquations {
@@ -102,10 +116,11 @@ using Data = std::vector<const Planes*>;
 std::vector<Pose> coupledPoses(const std::vector<Pose>& prior, const std::vector<Pose>& iter);
 // Eq. (9) acts on successive link errors. P and boxplus use absolute poses.
 Matrix linkDifferential(const std::vector<Pose>& poses);
+double informationWeight(const Plane& row, const Options& opt);
 Eigen::RowVectorXd row(const std::vector<Pose>& poses, int index, const Plane& m);
 Selection select(const std::vector<Pose>& poses, const Data& data, int active, const Options& opt);
 NormalEquations accumulate(const std::vector<Pose>& poses, const Data& data,
-                           const Selection& selected, double variance);
+                           const Selection& selected, const Options& opt);
 Correction schmidt(const Matrix& prior, const Vector& error,
                    const NormalEquations& eq, int fixed_dim);
 }

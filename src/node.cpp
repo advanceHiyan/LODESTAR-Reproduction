@@ -41,6 +41,9 @@ Config settings(const ros::NodeHandle& nh) {
     c.effective=nh.param("publish/effective",false);
     auto& o=c.filter;
     o.mode=parseMode(nh.param<std::string>("mode","lodestar"));
+    o.history=parseHistory(nh.param<std::string>("history_policy","repeat"));
+    o.phase=nh.param("phase",0);
+    o.audit_history=nh.param("audit_history",false);
     o.metric=parseMetric(nh.param<std::string>("localizability/metric","position"));
     o.normalize_rotation=nh.param("localizability/normalize_rotation",false);
     o.threshold=nh.param("localizability/cdn_thres",1.5);

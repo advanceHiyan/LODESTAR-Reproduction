@@ -7,7 +7,7 @@ import struct
 import subprocess
 import numpy as np
 import yaml
-from replay import settings
+from replay import history_arguments, settings
 
 EPOCH = 1000.
 HZ = 10
@@ -107,6 +107,7 @@ def main():
     parser.add_argument("--out", type=Path, required=True, help="new output directory")
     parser.add_argument("--all", action="store_true", help="include four ablations")
     parser.add_argument("--normalize-rotation", action="store_true")
+    history_arguments(parser)
     parser.add_argument("--rosbag", action="store_true", help="also save demo.bag (requires ROS1 Python)")
     args = parser.parse_args()
     args.out.mkdir(parents=True,exist_ok=False)
@@ -124,7 +125,9 @@ def main():
     for mode in modes:
         prefix = args.out / mode
         options = argparse.Namespace(mode=mode,metric="position",normalize_rotation=args.normalize_rotation,
-                                     active=2,fixed=2,cdn_thres=1.5,contrib_thres=.8191)
+                                     active=2,fixed=2,cdn_thres=1.5,contrib_thres=.8191,
+                                     history_policy=args.history_policy, audit_history=args.audit_history,
+                                     phase=0 if mode in ("baseline","da_de") else args.phase)
         with subprocess.Popen([str(args.exe.resolve()),str(prefix)],stdin=subprocess.PIPE) as proc:
             def send(tag, raw):
                 proc.stdin.write(struct.pack("<BI",tag,len(raw)) + raw)
@@ -154,7 +157,7 @@ def main():
                 [r["stage"] for r in rows[:3]]!=["time_origin","initialized","seed"] or
                 rows[60]["stage"]!="imu_only" or rows[61]["stage"]!="updated" or
                 (mode in ("baseline", "lodestar") and errors.max()>.15) or
-                (mode=="lodestar" and not used)):
+                (mode=="lodestar" and args.history_policy=="repeat" and not used)):
             raise SystemExit("kinematic regression failed")
     with (args.out/"metrics.csv").open("w", newline="") as f:
         w = csv.writer(f)

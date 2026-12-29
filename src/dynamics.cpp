@@ -9,11 +9,16 @@ Filter::Filter(Options options) : opt_(options) {
         !(opt_.variance>0 && opt_.threshold>=1 && opt_.contribution>=0 && opt_.tolerance>0) ||
         !(q.gyr>=0 && q.acc>=0 && q.bg>=0 && q.ba>=0))
         throw std::invalid_argument("Invalid LODESTAR filter parameters");
+    if (opt_.active > std::numeric_limits<int>::max()-opt_.fixed-1)
+        throw std::invalid_argument("Invalid window size");
     const int total = opt_.active+opt_.fixed;
     if (opt_.mode==Mode::Single || opt_.mode==Mode::Prune)
         opt_.active = opt_.fixed = 0;
     if (opt_.mode==Mode::Sliding) { opt_.active=total; opt_.fixed=0; }
     if (opt_.mode==Mode::Schmidt) { opt_.active=0; opt_.fixed=total; }
+    if (opt_.phase<0 || opt_.phase>opt_.active+opt_.fixed ||
+        (opt_.phase && opt_.history!=HistoryPolicy::Disjoint))
+        throw std::invalid_argument("Phase requires a valid disjoint slot");
     initialize(State{});
 }
 
