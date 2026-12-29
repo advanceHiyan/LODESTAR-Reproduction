@@ -1,5 +1,7 @@
 # SubT-MRS Hawkins 长廊实测
 
+下文完整模式的对照采用 `repeat`。后续对历史观测逐次减权、限制重复使用和按槽分组的实验单列在[历史帧报告](history.md)。首帧启动的减权版 RMSE 为 1.7210 m。
+
 [LODESTAR 论文](https://doi.org/10.1109/LRA.2025.3634906)表 III 报告的 FAST-LIO2 与 LODESTAR 位置误差分别为 3.113 m 和 1.386 m。这里给出同一条长廊上独立复现的修复过程。**完整模式已消除原来的千米级发散，尚未复现论文精度。** 表中 `baseline` 始终表示本项目的单帧实现，使用 18 维 IMU 误差状态及已知外参。补充包 FAST-LIO2 使用 23 维误差状态，两者应分开报告。
 
 [十组指标 CSV](../results/hawkins_metrics.csv) · [原版 ROS 与复现](../results/hawkins_references.csv) · [恢复脚本](../scripts/prepare_hawkins.py) · [评测脚本](../scripts/evaluate_hawkins.py) · [修复前的实验记录](https://github.com/advanceHiyan/LODESTAR-Reproduction/blob/4b95185/docs/hawkins.md)

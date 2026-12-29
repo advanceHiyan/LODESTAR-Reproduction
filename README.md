@@ -4,12 +4,15 @@ Unofficial research implementation of LODESTAR for LiDAR–inertial odometry. Th
 
 基于[论文](https://doi.org/10.1109/LRA.2025.3634906)附带的 FAST-LIO2 代码、作者提供的传感器配置和论文式 (1)–(16) 独立实现。提供 ROS1 在线节点、Windows / Linux 离线回放、合成运动生成器和六种运行模式。仓库不含论文全文、原始数据集及其他对照项目。
 
+**历史观测修复**　[式（7）至（11）的推导与 38 组实测](docs/history.md)显示，旧版把同一条缓存观测最多使用了 991 次。新增 `--history-policy tempered`，让单条观测累计权重小于 1。长廊首帧启动时，位置 RMSE 从 1.7543 m 降至 **1.7210 m**，本项目单帧为 1.7287 m。静稳触发时减权版退至 2.6951 m，单帧为 2.6364 m。减权是额外的工程实验，作者没有公布相应处理方法。默认保留 `repeat` 供旧版和论文对照复跑。
+
 **长廊实测**　[Hawkins 全序列报告](docs/hawkins.md)覆盖 2,777 帧点云和 55,957 条 IMU。修正跨帧误差坐标后，完整模式的三维位置 RMSE 从 2,244.882 m 降到 3.612 m。继续核对 FAST-LIO2 的启动、迭代、入图和重力先验后降到 **1.7543 m**。这个结果在 Windows、Linux、ROS1 上一致。**仍未复现论文表 III 的 1.386 m 和方法排名。**
 
 直接编译补充包原版 FAST-LIO2，照原 YAML 为 **3.3090 m**。这份点云记录的是相对秒，仅改时间单位后为 **2.9004 m**。本项目单帧使用不同的前端和 18 维状态，换用 Eigen 3.3.7 和 3.4.0 后分别为 **2.6023 m** 和 **1.7287 m**。完整模式改善了平移条件数，但使用 Eigen 3.4.0 时位置误差比同构建单帧高 2.56 cm。原版与完整模式之间的误差差距无法全部归因于退化处理。
 
 已验证 42 维窗口滤波、数据剪枝与补点、Windows 和 ROS Noetic 构建、HILTI Basement 4 的约 2.6 秒片段和带真值的 10 秒合成测试。长廊实验包括原版 ROS 节点、项目 ROS 节点、两种平台的离线回放和同前端 IKFoM 对照。
 
+- [历史帧耦合与重复观测报告](docs/history.md) · [诊断图](results/history.png) · [复跑矩阵](scripts/audit_history.py)
 - [长廊数据恢复及实验报告](docs/hawkins.md) · [十组指标 CSV](results/hawkins_metrics.csv) · [轨迹与误差图](results/hawkins_comparison.png)
 - [原版与复现对照 CSV](results/hawkins_references.csv) · [原版 ROS 复跑脚本](scripts/replay_supplement.py) · [Eigen 版本对照](results/hawkins_builds.csv)
 - [论文、补充代码、公式与实现选择](docs/reproduction.md)
@@ -49,6 +52,7 @@ python -B scripts/plot_demo.py runs/demo01 runs/demo01/motion.png
 
 ```powershell
 python -B scripts/replay.py 'D:\datasets\Long_Corridor.bag' --config subt_longcorridor --exe bin/windows-x64/lodestar_replay.exe --out runs/corridor_full
+python -B scripts/replay.py 'D:\datasets\Long_Corridor.bag' --config subt_longcorridor --exe bin/windows-x64/lodestar_replay.exe --history-policy tempered --audit-history --out runs/corridor_tempered
 python -B scripts/replay.py 'D:\datasets\Long_Corridor.bag' --config subt_longcorridor --exe bin/windows-x64/lodestar_replay.exe --mode baseline --out runs/corridor_single
 ```
 
