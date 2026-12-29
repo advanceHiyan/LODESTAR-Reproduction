@@ -233,6 +233,26 @@ void modes() {
     std::cout<<"PASS six modes\n";
 }
 
+void gravityPrior() {
+    State s;
+    s.g=Vec(.13,-.42,-.8).normalized()*9.81;
+    Filter f;
+    f.initialize(s);
+    const Vec t=s.g.unitOrthogonal(), u=s.g.normalized().cross(t);
+    Eigen::Matrix<double,3,2> J;
+    const double eps=1e-5;
+    for (int i=0;i<2;++i) {
+        const Vec v=eps*(i ? u : t);
+        J.col(i)=(expSO3(v)*s.g-expSO3(-v)*s.g)/(2*eps);
+    }
+    const Mat Pgg=f.covariance().block<3,3>(15,15);
+    close(Pgg,1e-5*J*J.transpose(),1e-12,"S2 tangent covariance conversion");
+    check((Pgg*s.g).norm()<1e-12,"initial gravity has radial variance");
+    f.predict(.01,Vec::Zero(),-s.g);
+    close(f.covariance().block<3,3>(6,15),.01*Pgg,1e-13,"gravity-velocity covariance");
+    std::cout<<"PASS S2 angular to Cartesian gravity covariance and propagation\n";
+}
+
 void fastlioSchedule() {
     Options opt;
     opt.mode=Mode::Single;
@@ -374,6 +394,7 @@ int main() {
         selection();
         sliding();
         modes();
+        gravityPrior();
         fastlioSchedule();
         decoding();
         pipeline();

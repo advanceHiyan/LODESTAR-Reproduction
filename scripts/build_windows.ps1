@@ -17,7 +17,7 @@ New-Item -ItemType Directory -Path $work | Out-Null
 $flags = @('-std=c++17','-O2','-pthread','-I',(Join-Path $root 'include'),'-isystem',$eigen)
 $objects = @()
 try {
-    foreach ($unit in @('src\dynamics','src\filter','src\measurements','src\schmidt','src\decoder','src\odometry','src\map','include\ikd-Tree\ikd_Tree')) {
+    foreach ($unit in @('src\geometry','src\dynamics','src\filter','src\measurements','src\schmidt','src\decoder','src\odometry','src\map','include\ikd-Tree\ikd_Tree')) {
         $obj = Join-Path $work ((Split-Path $unit -Leaf)+'.o')
         $objects += $obj
         & $compiler @flags -c (Join-Path $root ($unit+'.cpp')) -o $obj

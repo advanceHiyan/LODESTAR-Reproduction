@@ -25,12 +25,27 @@ if(LODESTAR_ROS)
   catkin_package(CATKIN_DEPENDS roscpp topic_tools std_msgs geometry_msgs sensor_msgs nav_msgs)
 endif()
 
+set(LODESTAR_FRONTEND src/geometry.cpp src/decoder.cpp src/odometry.cpp
+                      src/map.cpp include/ikd-Tree/ikd_Tree.cpp)
 add_library(lodestar_core STATIC src/dynamics.cpp src/filter.cpp src/measurements.cpp
-            src/schmidt.cpp src/decoder.cpp src/odometry.cpp src/map.cpp include/ikd-Tree/ikd_Tree.cpp)
+            src/schmidt.cpp ${LODESTAR_FRONTEND})
 target_include_directories(lodestar_core PUBLIC include)
 target_link_libraries(lodestar_core PUBLIC Eigen3::Eigen Threads::Threads)
 add_executable(lodestar_replay src/replay.cpp)
 target_link_libraries(lodestar_replay PRIVATE lodestar_core)
+if(DEFINED LODESTAR_FASTLIO_INCLUDE)
+  # Controlled test only. Link the paper's actual IKFoM headers in a
+  # separate process, sharing the decoder and map with lodestar_replay.
+  if(NOT EXISTS "${LODESTAR_FASTLIO_INCLUDE}/use-ikfom.hpp")
+    message(FATAL_ERROR "Pass the supplemental baseline/include directory")
+  endif()
+  find_package(OpenMP REQUIRED)
+  find_package(Boost REQUIRED)
+  add_executable(ikfom_reference tests/ikfom_reference.cpp src/replay.cpp ${LODESTAR_FRONTEND})
+  target_include_directories(ikfom_reference PRIVATE include)
+  target_include_directories(ikfom_reference SYSTEM PRIVATE ${LODESTAR_FASTLIO_INCLUDE} ${Boost_INCLUDE_DIRS})
+  target_link_libraries(ikfom_reference PRIVATE Eigen3::Eigen Threads::Threads OpenMP::OpenMP_CXX)
+endif()
 if(LODESTAR_TESTS)
   enable_testing()
   add_executable(lodestar_test tests/test.cpp)
